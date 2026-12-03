@@ -26,6 +26,7 @@ from app.db.models.chat import BannedChat, Chat
 from app.db.models.trigger import Trigger
 from app.db.models.user import User
 from app.services.chat_watch_service import (
+    TELEGRAM_SERVICE_USER_IDS,
     name_reason,
     offense_reason,
     offenses_stmt,
@@ -64,7 +65,7 @@ async def collect_candidates(session: AsyncSession) -> list[Candidate]:
         select(Trigger.chat_id, User)
         .join(Chat, Chat.id == Trigger.chat_id)
         .join(User, User.id == Trigger.created_by)
-        .where(*_eligible_triggers(), suspicious_name_clause())
+        .where(*_eligible_triggers(), User.id.not_in(TELEGRAM_SERVICE_USER_IDS), suspicious_name_clause())
         .order_by(Trigger.chat_id, User.id)
     )
     for chat_id, user in (await session.execute(by_name)).all():

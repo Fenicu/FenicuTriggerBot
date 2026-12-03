@@ -237,6 +237,26 @@ async def test_suspicious_author_does_not_watch_cleared_chat(db_session):
     assert await chat_watch_service.ensure_watch_for_author(db_session, chat.id, author.id) is False
 
 
+@pytest.mark.parametrize("service_id", [1087968824, 136817688, 777000])
+async def test_service_identity_gives_no_signal(db_session, mock_bots, service_id):
+    """Ни имя, ни отмеченные триггеры в бане у служебной личности не считаются сигналом."""
+    await create_user(db_session, id=service_id, first_name="Ищу курьера")
+    banned = await create_chat(db_session)
+    await create_trigger(
+        db_session, banned.id, service_id, moderation_status=ModerationStatus.FLAGGED, moderation_reason="Drugs: x"
+    )
+    await create_banned_chat(db_session, banned.id)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    assert await chat_watch_service.find_offense(db_session, service_id) is None
+    assert await chat_watch_service.author_watch_reason(db_session, service_id) is None
+    assert await chat_watch_service.ensure_watch_for_author(db_session, chat.id, service_id) is False
+    chat = await _reload(db_session, chat.id)
+    assert chat.watch_status is None
+    mock_bots.assert_not_awaited()
+
+
 # ── распространение наблюдения при бане ──────────────────────────────────────
 
 
@@ -270,6 +290,30 @@ async def test_ban_propagation_watches_other_chats_of_offenders(db_session, mock
     assert reserve.watch_status == ChatWatchStatus.WATCHED
     assert "Shop main" in reserve.watch_reason
     assert str(offender.id) in reserve.watch_reason
+    mock_bots.assert_awaited_once_with(reserve.id)
+
+
+async def test_ban_propagation_ignores_service_identities(db_session, mock_bots):
+    """Бан чата с триггером анонимного админа не задевает чужие чаты, настоящий нарушитель задевает."""
+    anonymous = await create_user(db_session, id=1087968824)
+    offender = await create_user(db_session)
+    banned = await create_chat(db_session)
+    reserve = await create_chat(db_session)
+    unrelated = await create_chat(db_session)
+    for author in (anonymous, offender):
+        await create_trigger(
+            db_session, banned.id, author.id, moderation_status=ModerationStatus.FLAGGED, moderation_reason="Drugs: x"
+        )
+    await create_trigger(db_session, reserve.id, offender.id)
+    await create_trigger(db_session, unrelated.id, anonymous.id)
+    await create_banned_chat(db_session, banned.id)
+    await db_session.commit()
+
+    watched = await chat_watch_service.watch_chats_of_offenders(db_session, banned.id)
+
+    assert watched == [reserve.id]
+    unrelated = await _reload(db_session, unrelated.id)
+    assert unrelated.watch_status is None
     mock_bots.assert_awaited_once_with(reserve.id)
 
 

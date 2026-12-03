@@ -72,6 +72,26 @@ async def test_collect_finds_both_signals_only_in_eligible_chats(db_session, wor
     assert "Shop main" in by_id[world["reserve"]].reason
 
 
+async def test_dry_run_skips_chats_matched_only_by_service_identities(db_session, world):
+    anonymous = await create_user(db_session, id=1087968824)
+    channel = await create_user(db_session, id=136817688, first_name="Ищу курьера")
+    shop = await create_chat(db_session, title="Another shop")
+    await create_trigger(
+        db_session, shop.id, anonymous.id, moderation_status=ModerationStatus.FLAGGED, moderation_reason="Drugs: x"
+    )
+    await create_banned_chat(db_session, shop.id)
+    by_anonymous = await create_chat(db_session, title="Anonymous admins")
+    await create_trigger(db_session, by_anonymous.id, anonymous.id)
+    by_channel = await create_chat(db_session, title="Channel posts")
+    await create_trigger(db_session, by_channel.id, channel.id)
+    await db_session.commit()
+
+    result = await chat_watch_backfill.run(db_session, dry_run=True, delay=0, out=io.StringIO())
+
+    # Настоящие нарушитель и подозрительное имя из тех же данных остаются в списке
+    assert sorted(result) == sorted([world["by_name"], world["reserve"]])
+
+
 async def test_dry_run_prints_and_changes_nothing(db_session, world, externals):
     out = io.StringIO()
 

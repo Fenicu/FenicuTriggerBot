@@ -78,6 +78,27 @@ async def test_create_trigger_by_repeat_offender_watches_chat(db_session):
     assert chat.watch_status == ChatWatchStatus.WATCHED
 
 
+async def test_create_trigger_by_anonymous_admin_does_not_watch_chat(db_session, externals):
+    """@GroupAnonymousBot общий на все чаты: его отмеченные триггеры в бане ничего не значат."""
+    anonymous = await create_user(db_session, id=1087968824, first_name="Group", username="GroupAnonymousBot")
+    banned = await create_chat(db_session)
+    await create_trigger(
+        db_session, banned.id, anonymous.id, moderation_status=ModerationStatus.FLAGGED, moderation_reason="Drugs: x"
+    )
+    await create_banned_chat(db_session, banned.id)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    trigger = await trigger_service.create_trigger(
+        db_session, chat.id, "key", {"text": "hi"}, created_by=anonymous.id, skip_moderation=True
+    )
+
+    assert await _status(db_session, trigger.id) == ModerationStatus.SAFE
+    await db_session.refresh(chat)
+    assert chat.watch_status is None
+    externals["card"].assert_not_awaited()
+
+
 async def test_create_trigger_in_cleared_chat_keeps_skip(db_session):
     user = await create_user(db_session, first_name="Ищу курьера")
     chat = await create_chat(db_session, watch_status=ChatWatchStatus.CLEARED)

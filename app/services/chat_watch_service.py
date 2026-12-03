@@ -42,6 +42,8 @@ WATCH_CATEGORY = "Watch"
 _AI_ERROR_REASON = "AI Error"
 # Причина бана из карточки модерации: "Banned via moderation trigger <id> by <user>"
 _CARD_BAN_TRIGGER_RE = r"moderation trigger ([0-9]+)"
+# Служебные личности Telegram, общие для всех чатов: анонимный админ, сообщения от имени канала, уведомления
+TELEGRAM_SERVICE_USER_IDS = (1087968824, 136817688, 777000)
 
 
 # ── подозрительные имена ─────────────────────────────────────────────────────
@@ -123,6 +125,7 @@ def _offending_trigger_clause() -> ColumnElement[bool]:
     return and_(
         Trigger.created_by.is_not(None),
         Trigger.created_by != 0,
+        Trigger.created_by.not_in(TELEGRAM_SERVICE_USER_IDS),
         or_(
             and_(
                 Trigger.moderation_status == ModerationStatus.FLAGGED,
@@ -155,6 +158,9 @@ async def find_offense(session: AsyncSession, user_id: int) -> tuple[int, str | 
 
 async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None:
     """Причина поставить чат на наблюдение из-за автора триггера, или None."""
+    if user_id in TELEGRAM_SERVICE_USER_IDS:
+        return None
+
     user = await session.get(User, user_id)
     if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username):
         return name_reason(user)
