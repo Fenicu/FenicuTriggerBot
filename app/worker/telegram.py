@@ -1,6 +1,7 @@
 import logging
 
 import aiofiles
+import aiohttp
 from app.core.config import settings
 from app.worker.http import get_session
 
@@ -8,6 +9,10 @@ logger = logging.getLogger(__name__)
 
 # 50 MB in-memory limit for photos/stickers
 MAX_MEMORY_SIZE = 50 * 1024 * 1024
+
+# Общая сессия ограничивает только паузы чтения, здесь задаётся предел на весь запрос
+GET_FILE_TIMEOUT = aiohttp.ClientTimeout(total=30)
+DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=60, sock_read=30)
 
 
 async def get_telegram_file_url(file_id: str) -> str | None:
@@ -17,7 +22,7 @@ async def get_telegram_file_url(file_id: str) -> str | None:
     if settings.TELEGRAM_BOT_API_URL:
         url = f"{settings.TELEGRAM_BOT_API_URL}/bot{settings.BOT_TOKEN}/getFile?file_id={file_id}"
 
-    async with session.get(url) as response:
+    async with session.get(url, timeout=GET_FILE_TIMEOUT) as response:
         if response.status != 200:
             return None
         data = await response.json()
@@ -39,10 +44,10 @@ async def get_telegram_file_url(file_id: str) -> str | None:
 async def download_file(url: str, max_size: int = MAX_MEMORY_SIZE) -> bytes | None:
     """Скачать файл в память с потоковым чтением и защитой от OOM.
 
-    Stall detection handled by shared session (sock_read=30s).
+    Общее время и паузы чтения ограничены DOWNLOAD_TIMEOUT.
     """
     session = await get_session()
-    async with session.get(url) as response:
+    async with session.get(url, timeout=DOWNLOAD_TIMEOUT) as response:
         if response.status != 200:
             logger.error("Failed to download file: %s", response.status)
             return None

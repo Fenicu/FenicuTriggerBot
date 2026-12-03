@@ -2,6 +2,7 @@ import contextlib
 import logging
 from typing import Annotated
 
+import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,6 +217,8 @@ async def read_chat(
     admin: Annotated[User, Depends(get_current_admin)],
 ) -> ChatResponse:
     """Получить чат."""
+    # Авторизация могла оставить соединение занятым: освобождаем до похода в Telegram
+    await session.close()
     try:
         tg_chat = await bot.get_chat(chat_id)
         photo_id = None
@@ -262,32 +265,42 @@ async def get_chat_photo(
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
 
-    if not chat.photo_id:
+    photo_id = chat.photo_id
+    # Сеть может отвечать долго: соединение пула на это время не держим
+    await session.close()
+
+    if not photo_id:
         try:
             tg_chat = await bot.get_chat(chat_id)
-            if tg_chat.photo:
-                chat.photo_id = tg_chat.photo.big_file_id
-                await session.commit()
-                await session.refresh(chat)
-            else:
+            if not tg_chat.photo:
                 raise HTTPException(status_code=404, detail="Photo not found")
+            photo_id = tg_chat.photo.big_file_id
+            chat, _ = await get_chat_with_ban_status(session, chat_id)
+            if chat:
+                chat.photo_id = photo_id
+                await session.commit()
         except Exception as e:
             raise HTTPException(status_code=404, detail="Photo not found") from e
 
-    cached = await storage.get_file(chat.photo_id)
+    cached = await storage.get_file(photo_id)
     if cached:
         data, media_type = cached
         return Response(content=data, media_type=media_type)
 
-    file_url = await get_telegram_file_url(chat.photo_id)
-    if not file_url:
-        raise HTTPException(status_code=404, detail="Photo URL not found")
+    try:
+        file_url = await get_telegram_file_url(photo_id)
+        if not file_url:
+            raise HTTPException(status_code=404, detail="Photo URL not found")
 
-    file_data = await download_file(file_url)
+        file_data = await download_file(file_url)
+    except (aiohttp.ClientError, TimeoutError) as e:
+        # Текст исключения не логируем: в нём может быть URL с токеном бота
+        logger.warning("Failed to fetch photo of chat %d from Telegram: %s", chat_id, type(e).__name__)
+        raise HTTPException(status_code=404, detail="Failed to download photo") from None
     if not file_data:
         raise HTTPException(status_code=404, detail="Failed to download photo")
 
-    await storage.put_file(chat.photo_id, file_data, content_type="image/jpeg")
+    await storage.put_file(photo_id, file_data, content_type="image/jpeg")
 
     return Response(content=file_data, media_type="image/jpeg")
 
@@ -461,6 +474,7 @@ async def get_trigger_image(
         raise HTTPException(status_code=404, detail="Trigger not found")
 
     content = trigger.content
+    await session.close()
     file_id = None
     media_type = "image/jpeg"
 
@@ -473,11 +487,15 @@ async def get_trigger_image(
     if not file_id:
         raise HTTPException(status_code=404, detail="Image not found in trigger")
 
-    file_url = await get_telegram_file_url(file_id)
-    if not file_url:
-        raise HTTPException(status_code=404, detail="Image URL not found")
+    try:
+        file_url = await get_telegram_file_url(file_id)
+        if not file_url:
+            raise HTTPException(status_code=404, detail="Image URL not found")
 
-    file_data = await download_file(file_url)
+        file_data = await download_file(file_url)
+    except (aiohttp.ClientError, TimeoutError) as e:
+        logger.warning("Failed to fetch image of trigger %d from Telegram: %s", trigger_id, type(e).__name__)
+        raise HTTPException(status_code=404, detail="Failed to download image") from None
     if not file_data:
         raise HTTPException(status_code=404, detail="Failed to download image")
 

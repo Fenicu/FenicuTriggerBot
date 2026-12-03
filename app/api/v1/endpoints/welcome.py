@@ -147,10 +147,15 @@ async def test_welcome(
     if not chat.welcome_message:
         raise HTTPException(status_code=400, detail="Welcome message not set")
 
+    # Соединение пула не держим, пока ждём Telegram
+    await session.close()
     try:
         tg_chat = await bot.get_chat(chat_id)
     except Exception as e:
         raise HTTPException(status_code=400, detail="Cannot access chat info") from e
+
+    # Возвращаем чат в сессию: send_welcome_message может деактивировать его
+    session.add(chat)
 
     mock_user = AiogramUser(
         id=user.id,

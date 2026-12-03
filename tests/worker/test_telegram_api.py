@@ -233,3 +233,24 @@ class TestDownloadFileToPath:
             result = await download_file_to_path("https://example.com/file.mp4", target)
 
         assert result is False
+
+
+# ── Таймауты ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("func", [get_telegram_file_url, download_file], ids=["get_file", "download"])
+async def test_request_has_bounded_total_timeout(func):
+    """Общая сессия ограничивает только паузы чтения — каждому запросу нужен общий предел."""
+    response = MagicMock(status=500)
+    request = MagicMock()
+    request.__aenter__ = AsyncMock(return_value=response)
+    request.__aexit__ = AsyncMock(return_value=False)
+    session = MagicMock()
+    session.get = MagicMock(return_value=request)
+
+    with patch("app.worker.telegram.get_session", AsyncMock(return_value=session)):
+        await func("arg")
+
+    timeout = session.get.call_args.kwargs["timeout"]
+    assert timeout.total is not None
+    assert 0 < timeout.total <= 60

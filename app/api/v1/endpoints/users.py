@@ -1,6 +1,7 @@
 import logging
 from typing import Annotated
 
+import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,26 +86,22 @@ async def read_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     response = UserResponse.model_validate(user)
-    response.is_gban = await GbanService.is_banned(user.id)
+    # Сеть может отвечать долго: соединение пула на это время не держим
+    await session.close()
+    response.is_gban = await GbanService.is_banned(user_id)
 
     try:
         tg_chat = await bot.get_chat(user_id)
-        old_photo_id = user.photo_id
-        if tg_chat.photo:
-            new_photo_id = tg_chat.photo.big_file_id
-            if old_photo_id and old_photo_id != new_photo_id:
-                await storage.delete_file(old_photo_id)
+        old_photo_id = response.photo_id
+        new_photo_id = tg_chat.photo.big_file_id if tg_chat.photo else None
+        if old_photo_id and old_photo_id != new_photo_id:
+            await storage.delete_file(old_photo_id)
 
+        response.photo_id = new_photo_id
+        user = await get_user(session, user_id)
+        if user:
             user.photo_id = new_photo_id
-            response.photo_id = new_photo_id
-        else:
-            if old_photo_id:
-                await storage.delete_file(old_photo_id)
-
-            user.photo_id = None
-            response.photo_id = None
-        await session.commit()
-        await session.refresh(user)
+            await session.commit()
     except Exception as e:
         logger.warning(f"Failed to update user info from Telegram for {user_id}: {e}")
 
@@ -122,32 +119,41 @@ async def get_user_photo(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if not user.photo_id:
+    photo_id = user.photo_id
+    await session.close()
+
+    if not photo_id:
         try:
             tg_chat = await bot.get_chat(user_id)
-            if tg_chat.photo:
-                user.photo_id = tg_chat.photo.big_file_id
-                await session.commit()
-                await session.refresh(user)
-            else:
+            if not tg_chat.photo:
                 raise HTTPException(status_code=404, detail="Photo not found")
+            photo_id = tg_chat.photo.big_file_id
+            user = await get_user(session, user_id)
+            if user:
+                user.photo_id = photo_id
+                await session.commit()
         except Exception as e:
             raise HTTPException(status_code=404, detail="Photo not found") from e
 
-    cached = await storage.get_file(user.photo_id)
+    cached = await storage.get_file(photo_id)
     if cached:
         data, media_type = cached
         return Response(content=data, media_type=media_type)
 
-    file_url = await get_telegram_file_url(user.photo_id)
-    if not file_url:
-        raise HTTPException(status_code=404, detail="Photo URL not found")
+    try:
+        file_url = await get_telegram_file_url(photo_id)
+        if not file_url:
+            raise HTTPException(status_code=404, detail="Photo URL not found")
 
-    file_data = await download_file(file_url)
+        file_data = await download_file(file_url)
+    except (aiohttp.ClientError, TimeoutError) as e:
+        # Текст исключения не логируем: в нём может быть URL с токеном бота
+        logger.warning("Failed to fetch photo of user %d from Telegram: %s", user_id, type(e).__name__)
+        raise HTTPException(status_code=404, detail="Failed to download photo") from None
     if not file_data:
         raise HTTPException(status_code=404, detail="Failed to download photo")
 
-    await storage.put_file(user.photo_id, file_data, content_type="image/jpeg")
+    await storage.put_file(photo_id, file_data, content_type="image/jpeg")
 
     return Response(content=file_data, media_type="image/jpeg")
 
