@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class TriggerModerationTask(BaseModel):
@@ -39,6 +39,33 @@ class ModerationAlert(BaseModel):
     reasoning: str | None = None
     transcript: str | None = None
     redirect_chain: list[str] | None = None
+
+
+CardUpdateAction = Literal["approved", "deleted", "deleted_in_chat", "requeued", "chat_banned", "watch_cleared"]
+# Решения по чату закрывают все открытые карточки чата, остальные — карточки триггера
+CHAT_CARD_ACTIONS: frozenset[str] = frozenset({"chat_banned", "watch_cleared"})
+
+
+class ModerationCardUpdate(BaseModel):
+    """Решение, принятое вне кнопок карточки: открытые карточки нужно закрыть.
+
+    trigger_id — карточки этого триггера; без него deleted_in_chat закрывает карточки
+    всех триггеров чата (удалены все триггеры чата разом).
+    """
+
+    action: CardUpdateAction
+    trigger_id: int | None = None
+    chat_id: int | None = None
+    actor: str | None = None
+    via_admin: bool = False
+
+    @model_validator(mode="after")
+    def check_target(self) -> "ModerationCardUpdate":
+        if self.trigger_id is None and self.chat_id is None:
+            raise ValueError("trigger_id or chat_id is required")
+        if self.action in CHAT_CARD_ACTIONS and self.chat_id is None:
+            raise ValueError(f"chat_id is required for {self.action}")
+        return self
 
 
 class ModerationHistoryRead(BaseModel):

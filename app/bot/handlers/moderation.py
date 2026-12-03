@@ -5,7 +5,7 @@ import logging
 from urllib.parse import urlparse
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -33,14 +33,20 @@ from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat
-from app.db.models.moderation_card import ModerationCardKind
+from app.db.models.moderation_card import ModerationCard, ModerationCardKind
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
-from app.schemas.moderation import ModerationAlert
+from app.schemas.moderation import ModerationAlert, ModerationCardUpdate
 from app.services.chat_trust_service import register_false_positive
 from app.services.chat_watch_service import clear_watch, watch_chats_of_offenders
 from app.services.deeplink_service import build_chat_deeplink
-from app.services.moderation_card_service import record_card
+from app.services.moderation_card_service import (
+    CARD_UPDATES_QUEUE,
+    claim_open_cards,
+    record_card,
+    render_card_status,
+    reopen_card,
+)
 from app.services.moderation_history_service import add_history_step
 from app.services.preview_service import generate_preview_url
 from app.services.rich_html import _VOID_TAGS, rich_message_to_html
@@ -367,6 +373,65 @@ async def _record_alert_card(
         media_file_id=media_file_id,
         media_type=media_type,
     )
+
+
+# Ответы Telegram, после которых карточку больше нечего править
+_CARD_EDIT_DONE_ERRORS = ("message to edit not found", "message is not modified")
+
+
+async def _edit_card(card: ModerationCard, status_html: str) -> bool:
+    """Дописать статус к сохранённому HTML карточки и убрать кнопки. True — карточка закрыта.
+
+    Медиа восстанавливается как в update_moderation_message; при сбое — повтор без медиа.
+    TelegramRetryAfter пробрасывается вызывающему.
+    """
+    media, media_html = build_alert_media(card.media_file_id, card.media_type)
+    attempts = [(f"{media_html}{card.html}<hr><p>{status_html}</p>", media or None)]
+    if media:
+        attempts.append((f"{card.html}<hr><p>{status_html}</p>", None))
+
+    for new_html, new_media in attempts:
+        try:
+            await bot.edit_message_text(
+                chat_id=card.channel_id,
+                message_id=card.message_id,
+                rich_message=InputRichMessage(html=new_html, media=new_media),
+            )
+        except TelegramRetryAfter:
+            raise
+        except TelegramBadRequest as e:
+            if any(marker in str(e) for marker in _CARD_EDIT_DONE_ERRORS):
+                return True
+            logger.error("Failed to edit moderation card %s/%s: %s", card.channel_id, card.message_id, e)
+        except Exception as e:
+            logger.error("Failed to edit moderation card %s/%s: %s", card.channel_id, card.message_id, e)
+        else:
+            return True
+    return False
+
+
+async def _edit_card_with_retry(card: ModerationCard, status_html: str) -> bool:
+    try:
+        return await _edit_card(card, status_html)
+    except TelegramRetryAfter as exc:
+        await asyncio.sleep(exc.retry_after)
+        return await _edit_card(card, status_html)
+
+
+@broker.subscriber(RabbitQueue(CARD_UPDATES_QUEUE, durable=True))
+async def handle_card_update(card_update: ModerationCardUpdate) -> None:
+    """Закрыть открытые карточки решения, принятого вне их кнопок."""
+    status_html = render_card_status(card_update)
+    cards = await claim_open_cards(card_update, status_html)
+    for index, card in enumerate(cards):
+        try:
+            done = await _edit_card_with_retry(card, status_html)
+        except TelegramRetryAfter as exc:
+            for pending in cards[index:]:
+                await reopen_card(pending.id)
+            raise NackMessage(requeue=True) from exc
+        if not done:
+            await reopen_card(card.id)
 
 
 @router.callback_query(F.data.startswith("mod_safe:"))

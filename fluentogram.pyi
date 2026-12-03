@@ -452,8 +452,54 @@ class ModerationGban:
     @staticmethod
     def toggle(*, status: PossibleValue) -> Literal["""{ $status } Глобальный бан"""]: ...
 
+class ModerationCardStatusRemovedBy:
+    @staticmethod
+    def chat() -> Literal["""🗑 Триггер удалён в чате"""]: ...
+
+class ModerationCardStatusRemoved:
+    by: ModerationCardStatusRemovedBy
+
+class ModerationCardStatusRequeued:
+    @staticmethod
+    def __call__(*, user: PossibleValue) -> Literal["""🔄 Отправлен на перепроверку <b>{ $user }</b>"""]: ...
+    @staticmethod
+    def auto() -> Literal["""🔄 Отправлен на перепроверку"""]: ...
+
+class ModerationCardStatusChat:
+    @staticmethod
+    def banned(*, user: PossibleValue) -> Literal["""🔨 Чат забанен <b>{ $user }</b>"""]: ...
+
+class ModerationCardStatusWatch:
+    @staticmethod
+    def cleared(*, user: PossibleValue) -> Literal["""👁 Наблюдение снято <b>{ $user }</b>"""]: ...
+
+class ModerationCardStatusVia:
+    @staticmethod
+    def admin() -> Literal["""в админке"""]: ...
+
+class ModerationCardStatusUnknown:
+    @staticmethod
+    def actor() -> Literal["""модератором"""]: ...
+
+class ModerationCardStatus:
+    removed: ModerationCardStatusRemoved
+    requeued: ModerationCardStatusRequeued
+    chat: ModerationCardStatusChat
+    watch: ModerationCardStatusWatch
+    via: ModerationCardStatusVia
+    unknown: ModerationCardStatusUnknown
+
+    @staticmethod
+    def approved(*, user: PossibleValue) -> Literal["""✅ Одобрено <b>{ $user }</b>"""]: ...
+    @staticmethod
+    def deleted(*, user: PossibleValue) -> Literal["""💀 Удалён <b>{ $user }</b>"""]: ...
+
+class ModerationCard:
+    status: ModerationCardStatus
+
 class Moderation:
     gban: ModerationGban
+    card: ModerationCard
 
     @staticmethod
     def declined(*, content_text: PossibleValue, content_type: PossibleValue, reason: PossibleValue, trigger_key: PossibleValue) -> Literal["""❌ &lt;b&gt;Триггер отклонен&lt;/b&gt;
