@@ -21,6 +21,7 @@ from app.worker.http import close_session
 from app.worker.links import build_link_context
 from app.worker.llm import InferenceUnavailableError, moderate, strip_usernames
 from app.worker.service import (
+    SPEECH_TYPES,
     handle_moderation_result,
     moderation_skip_reason,
     process_media,
@@ -247,7 +248,14 @@ async def _analyze_trigger(task: TriggerModerationTask, msg: RabbitMessage) -> N
         # создаёт 20 пустых триггеров и обходит LLM-модерацию следующих вредоносных.
         llm_used = has_llm_content
         if not has_llm_content:
-            if task.file_id and task.file_type:
+            if task.file_id and task.file_type in SPEECH_TYPES:
+                logger.info("Trigger %d: bypass AI (%s without text)", task.trigger_id, task.file_type)
+                result: ModerationLLMResult | None = ModerationLLMResult(
+                    category="Safe",
+                    confidence=1.0,
+                    reasoning="Голосовые и аудио не модерируются: распознавания речи нет.",
+                )
+            elif task.file_id and task.file_type:
                 # Медиа есть, но изображение не получено (документ, TGS, сбой кадров),
                 # а текста/подписи нет. Раньше это молча одобрялось как Safe —
                 # неизвестное содержимое нельзя пропускать без алерта.
@@ -255,7 +263,7 @@ async def _analyze_trigger(task: TriggerModerationTask, msg: RabbitMessage) -> N
                     "Trigger %d: media present but no image or text extracted, flagging as AI error",
                     task.trigger_id,
                 )
-                result: ModerationLLMResult | None = None
+                result = None
             else:
                 logger.info("Trigger %d: bypass AI (no moderatable content)", task.trigger_id)
                 result = ModerationLLMResult(

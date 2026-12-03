@@ -8,9 +8,11 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.db.models.moderation_history import ModerationStep
+from app.db.models.trigger import ModerationStatus
 from app.schemas.moderation import TriggerModerationTask
 from app.worker.main import analyze_trigger
 from app.worker.service import MediaResult
+from tests.factories import create_chat, create_trigger
 
 
 def _make_task(
@@ -49,9 +51,10 @@ def _mock_session_cls_with(mock_trigger):
     return mock_session
 
 
-async def test_voice_with_caption_moderated_without_transcript(msg):
-    """Голосовое с подписью: moderate() получает только подпись, шага TRANSCRIBED нет."""
-    task = _make_task(file_type="voice", caption="голосовое")
+@pytest.mark.parametrize("file_type", ["voice", "audio"])
+async def test_speech_media_with_caption_moderated_without_transcript(msg, file_type):
+    """Голосовое/аудио с подписью: moderate() получает только подпись, шага TRANSCRIBED нет."""
+    task = _make_task(file_type=file_type, caption="голосовое")
     mock_result = MagicMock(category="Safe", confidence=0.9, reasoning="ok")
 
     with (
@@ -80,34 +83,39 @@ async def test_voice_with_caption_moderated_without_transcript(msg):
     msg.ack.assert_called_once()
 
 
-async def test_voice_without_content_flags_ai_error(msg):
-    """Voice без текста/caption: изображения нет — не одобряем молча, уходит AI Error."""
-    task = _make_task(file_type="voice", text_content=None, caption=None)
+@pytest.mark.parametrize("file_type", ["voice", "audio"])
+async def test_speech_media_without_content_bypasses_ai(msg, db_session, file_type):
+    """Голосовое/аудио без подписи: Safe без вызова LLM и без роста стрика доверия."""
+    chat = await create_chat(db_session)
+    trigger = await create_trigger(
+        db_session,
+        chat.id,
+        content={file_type: {"file_id": "file123"}},
+        moderation_status=ModerationStatus.PENDING,
+    )
+    await db_session.commit()
+    task = _make_task(trigger_id=trigger.id, chat_id=chat.id, file_type=file_type)
+
+    session_context = MagicMock()
+    session_context.__aenter__ = AsyncMock(return_value=db_session)
+    session_context.__aexit__ = AsyncMock(return_value=False)
 
     with (
-        patch("app.worker.main.set_processing_status", new_callable=AsyncMock),
-        patch("app.worker.main.clear_processing_status", new_callable=AsyncMock),
-        patch("app.worker.main.moderation_skip_reason", new_callable=AsyncMock, return_value=None),
-        patch(
-            "app.worker.main.process_media",
-            new_callable=AsyncMock,
-            return_value=MediaResult(image=None),
-        ),
         patch("app.worker.main.build_link_context", new_callable=AsyncMock, return_value=("", [])),
         patch("app.worker.main.moderate", new_callable=AsyncMock) as mock_moderate,
-        patch("app.worker.main.add_history_step", new_callable=AsyncMock),
-        patch("app.worker.main.handle_moderation_result", new_callable=AsyncMock) as mock_handle,
-        patch("app.worker.main.valkey") as mock_valkey,
-        patch("app.worker.main.async_session") as mock_session_cls,
+        patch("app.worker.main.valkey", AsyncMock()),
+        patch("app.worker.main.async_session", return_value=session_context),
     ):
-        mock_valkey.hincrby = AsyncMock()
-        mock_session_cls.return_value = _mock_session_cls_with(MagicMock())
-
         await analyze_trigger(task, msg)
 
     mock_moderate.assert_not_called()
-    mock_handle.assert_called_once()
-    assert mock_handle.call_args.args[2] is None
+    await db_session.refresh(trigger)
+    await db_session.refresh(chat)
+    assert trigger.moderation_status == ModerationStatus.SAFE
+    assert trigger.moderation_category == "Safe"
+    assert trigger.moderation_confidence == 1.0
+    assert trigger.moderation_reason == "Голосовые и аудио не модерируются: распознавания речи нет."
+    assert chat.moderation_safe_streak == 0
     msg.ack.assert_called_once()
 
 

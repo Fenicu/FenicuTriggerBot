@@ -24,6 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 VIDEO_TYPES = {"video", "video_note", "animation"}
+# Речь не распознаётся: без подписи, текста и ссылок такое медиа не модерируется
+SPEECH_TYPES = {"voice", "audio"}
 
 
 @dataclass
@@ -108,7 +110,7 @@ async def republish_missing_alert(session: AsyncSession, trigger: Trigger) -> bo
 async def process_media(task: TriggerModerationTask) -> MediaResult:
     """Обработать медиа: JPEG для vision (photo/video/video_note/sticker).
 
-    voice и audio не обрабатываются: распознавания речи нет, модерируются только подпись и ссылки.
+    SPEECH_TYPES не обрабатываются: распознавания речи нет, модерируются только подпись и ссылки.
     """
     empty = MediaResult()
     if not task.file_id or not task.file_type:
