@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TextIO
 
@@ -112,6 +113,29 @@ async def collect_candidates(session: AsyncSession, patterns: tuple[str, ...] | 
     ]
 
 
+async def apply_candidates(
+    session: AsyncSession,
+    candidates: list[Candidate],
+    *,
+    delay: float,
+    on_step: Callable[[bool], Awaitable[None]] | None = None,
+) -> list[int]:
+    """Поставить кандидатов на наблюдение с паузой после каждой карточки.
+
+    on_step(watched) вызывается после каждого кандидата — для прогресса фонового запуска.
+    """
+    watched: list[int] = []
+    for c in candidates:
+        done = await watch_chat(session, c.chat_id, c.reason)
+        if done:
+            watched.append(c.chat_id)
+        if on_step is not None:
+            await on_step(done)
+        if done:
+            await asyncio.sleep(delay)
+    return watched
+
+
 async def run(session: AsyncSession, *, dry_run: bool, delay: float, out: TextIO) -> list[int]:
     """Показать (dry_run) или поставить кандидатов на наблюдение. Возвращает id чатов."""
     candidates = await collect_candidates(session)
@@ -122,11 +146,7 @@ async def run(session: AsyncSession, *, dry_run: bool, delay: float, out: TextIO
         print(f"Dry run: под наблюдение попадут {len(candidates)} чатов, ничего не изменено", file=out)
         return [c.chat_id for c in candidates]
 
-    watched: list[int] = []
-    for c in candidates:
-        if await watch_chat(session, c.chat_id, c.reason):
-            watched.append(c.chat_id)
-            await asyncio.sleep(delay)
+    watched = await apply_candidates(session, candidates, delay=delay)
     print(f"Поставлено на наблюдение: {len(watched)} из {len(candidates)}", file=out)
     return watched
 
