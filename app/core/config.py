@@ -60,16 +60,6 @@ class Settings(BaseSettings):
     TRUST_AUTO_STREAK_THRESHOLD: int = 20
     TRUST_AUTO_FALSE_POSITIVE_THRESHOLD: int = 3
 
-    # Наблюдение за чатами: регистронезависимые regex по "имя фамилия username" автора
-    # триггера. Диалект общий для Python re и Postgres ~* (фильтр пользователей в SQL).
-    SUSPICIOUS_NAME_PATTERNS: list[str] = Field(
-        default_factory=lambda: [
-            r"(ищу|нужн[а-я]*|требу[а-я]*)\s*(курьер|админ|кладм|минер|минёр|склад|сотрудник)",
-            r"кладмен",
-            r"закладк",
-        ]
-    )
-
     # Telegram OIDC
     TELEGRAM_OIDC_CLIENT_ID: str = ""
     TELEGRAM_OIDC_CLIENT_SECRET: str = ""

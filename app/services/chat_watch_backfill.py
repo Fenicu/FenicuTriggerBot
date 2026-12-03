@@ -27,6 +27,7 @@ from app.db.models.trigger import Trigger
 from app.db.models.user import User
 from app.services.chat_watch_service import (
     TELEGRAM_SERVICE_USER_IDS,
+    get_name_patterns,
     name_reason,
     offense_reason,
     offenses_stmt,
@@ -57,15 +58,20 @@ def _eligible_triggers() -> list:
     ]
 
 
-async def collect_candidates(session: AsyncSession) -> list[Candidate]:
-    """Чаты, которые надо поставить на наблюдение, с причиной и числом триггеров."""
+async def collect_candidates(session: AsyncSession, patterns: tuple[str, ...] | None = None) -> list[Candidate]:
+    """Чаты, которые надо поставить на наблюдение, с причиной и числом триггеров.
+
+    patterns — шаблоны имён вместо включённых в БД (пробный прогон с черновиком).
+    """
+    if patterns is None:
+        patterns = await get_name_patterns(session)
     reasons: dict[int, str] = {}
 
     by_name = (
         select(Trigger.chat_id, User)
         .join(Chat, Chat.id == Trigger.chat_id)
         .join(User, User.id == Trigger.created_by)
-        .where(*_eligible_triggers(), User.id.not_in(TELEGRAM_SERVICE_USER_IDS), suspicious_name_clause())
+        .where(*_eligible_triggers(), User.id.not_in(TELEGRAM_SERVICE_USER_IDS), suspicious_name_clause(patterns))
         .order_by(Trigger.chat_id, User.id)
     )
     for chat_id, user in (await session.execute(by_name)).all():

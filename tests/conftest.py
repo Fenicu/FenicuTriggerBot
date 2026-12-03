@@ -33,7 +33,8 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
     create_async_engine,
 )
 
-from app.db.models import Base  # noqa: E402  — registers all models with metadata
+from app.db.models import Base, WatchNamePattern  # noqa: E402  — registers all models with metadata
+from app.services.chat_watch_service import DEFAULT_NAME_PATTERNS  # noqa: E402
 
 _ASYNC_URL = os.environ["POSTGRES_URL"]
 if _ASYNC_URL.startswith("postgresql://"):
@@ -92,6 +93,20 @@ async def db_session(_async_engine):
     async with _async_engine.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):
             await conn.execute(table.delete())
+        # Шаблоны имён засевает миграция: возвращаем их, как в свежей БД
+        await conn.execute(
+            WatchNamePattern.__table__.insert(), [{"pattern": p, "is_enabled": True} for p in DEFAULT_NAME_PATTERNS]
+        )
+
+
+@pytest.fixture(autouse=True)
+def _reset_name_patterns_cache():
+    """Кэш шаблонов имён живёт в процессе: между тестами он не должен переживать БД."""
+    from app.services.chat_watch_service import invalidate_name_patterns
+
+    invalidate_name_patterns()
+    yield
+    invalidate_name_patterns()
 
 
 # ── Valkey (real instance) ────────────────────────────────────────────────────

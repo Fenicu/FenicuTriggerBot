@@ -29,10 +29,15 @@ class UserResponse(BaseModel):
     is_bot: bool = False
     is_bot_moderator: bool
     is_trusted: bool
+    can_edit_watch_rules: bool = False
     is_gban: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CurrentUserResponse(UserResponse):
+    is_bot_admin: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -74,6 +79,7 @@ class ChatResponse(BaseModel):
 class UpdateUserRoleRequest(BaseModel):
     is_trusted: bool | None = None
     is_bot_moderator: bool | None = None
+    can_edit_watch_rules: bool | None = None
 
 
 class BanChatRequest(BaseModel):

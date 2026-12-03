@@ -9,6 +9,7 @@ from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus
 from app.db.models.user import User
 from app.services import chat_trust_service, chat_watch_service
+from app.services.chat_watch_service import DEFAULT_NAME_PATTERNS
 from sqlalchemy import select
 
 from tests.factories import create_banned_chat, create_chat, create_trigger, create_user
@@ -339,10 +340,11 @@ async def test_suspicious_name_sql_matches_python(db_session):
     ids = {}
     for first, last, username in names:
         user = await create_user(db_session, first_name=first, last_name=last, username=username)
-        ids[user.id] = chat_watch_service.is_suspicious_name(first, last, username)
+        ids[user.id] = chat_watch_service.is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS)
     await db_session.commit()
 
-    result = await db_session.execute(select(User.id).where(chat_watch_service.suspicious_name_clause()))
+    clause = chat_watch_service.suspicious_name_clause(DEFAULT_NAME_PATTERNS)
+    result = await db_session.execute(select(User.id).where(clause))
     sql_ids = set(result.scalars().all())
     assert sql_ids == {uid for uid, matched in ids.items() if matched}
     assert len(sql_ids) == 4

@@ -1,10 +1,14 @@
-"""Шаблоны подозрительных имён (SUSPICIOUS_NAME_PATTERNS) и их проверка в Python."""
+"""Шаблоны подозрительных имён и их проверка в Python."""
 
 import re
 
 import pytest
-from app.core.config import Settings, settings
-from app.services.chat_watch_service import author_display_name, is_suspicious_name
+from app.services.chat_watch_service import (
+    DEFAULT_NAME_PATTERNS,
+    author_display_name,
+    is_suspicious_name,
+    matching_pattern,
+)
 
 
 @pytest.mark.parametrize(
@@ -21,7 +25,7 @@ from app.services.chat_watch_service import author_display_name, is_suspicious_n
     ],
 )
 def test_suspicious_names_match(first, last, username):
-    assert is_suspicious_name(first, last, username) is True
+    assert is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS) is True
 
 
 @pytest.mark.parametrize(
@@ -35,19 +39,25 @@ def test_suspicious_names_match(first, last, username):
     ],
 )
 def test_ordinary_names_do_not_match(first, last, username):
-    assert is_suspicious_name(first, last, username) is False
+    assert is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS) is False
 
 
 def test_default_patterns_compile_in_python():
-    for pattern in Settings.model_fields["SUSPICIOUS_NAME_PATTERNS"].default_factory():
+    for pattern in DEFAULT_NAME_PATTERNS:
         re.compile(pattern, re.IGNORECASE)
-    assert len(settings.SUSPICIOUS_NAME_PATTERNS) == 3
+    assert len(DEFAULT_NAME_PATTERNS) == 3
 
 
-def test_custom_patterns_are_used(monkeypatch):
-    monkeypatch.setattr(settings, "SUSPICIOUS_NAME_PATTERNS", ["продам"])
-    assert is_suspicious_name("Продам гараж", None, None) is True
-    assert is_suspicious_name("Ищу курьера", None, None) is False
+def test_custom_patterns_are_used():
+    assert is_suspicious_name("Продам гараж", None, None, ("продам",)) is True
+    assert is_suspicious_name("Ищу курьера", None, None, ("продам",)) is False
+    assert is_suspicious_name("Ищу курьера", None, None, ()) is False
+
+
+def test_matching_pattern_returns_first_match():
+    patterns = ("продам", "кладмен", "клад")
+    assert matching_pattern("Кладмен", None, None, patterns) == "кладмен"
+    assert matching_pattern("Иван", None, None, patterns) is None
 
 
 def test_author_display_name():

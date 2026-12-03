@@ -12,6 +12,7 @@ from .trust_history import ChatTrustHistory
 from .user import User
 from .user_chat import UserChat
 from .warn import Warn
+from .watch_pattern import WatchNamePattern
 
 __all__ = [
     "BannedChat",
@@ -31,4 +32,5 @@ __all__ = [
     "User",
     "UserChat",
     "Warn",
+    "WatchNamePattern",
 ]

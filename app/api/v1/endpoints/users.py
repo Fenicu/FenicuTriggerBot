@@ -14,6 +14,7 @@ from app.core.storage import storage
 from app.core.valkey import valkey
 from app.db.models.user import User
 from app.schemas.admin import (
+    CurrentUserResponse,
     PaginatedResponse,
     Pagination,
     UpdateUserRoleRequest,
@@ -22,6 +23,7 @@ from app.schemas.admin import (
 )
 from app.services.gban_service import GbanService
 from app.services.user_service import delete_user, get_user, get_user_chats, get_users
+from app.services.watch_rules_service import can_edit_watch_rules
 from app.worker.telegram import download_file, get_telegram_file_url
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,17 @@ async def list_users(
             total_pages=total_pages,
         ),
     )
+
+
+@router.get("/me", response_model=CurrentUserResponse)
+async def read_current_user(
+    admin: Annotated[User, Depends(get_current_admin)],
+) -> CurrentUserResponse:
+    """Текущий пользователь админки с его ролями."""
+    response = CurrentUserResponse.model_validate(admin)
+    response.is_bot_admin = admin.id in settings.BOT_ADMINS
+    response.can_edit_watch_rules = can_edit_watch_rules(admin)
+    return response
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -173,6 +186,11 @@ async def update_user_role(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only super admins can manage moderators",
         )
+    if request.can_edit_watch_rules is not None and admin.id not in settings.BOT_ADMINS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only super admins can manage watch rule editors",
+        )
 
     user = await get_user(session, user_id)
     if not user:
@@ -182,10 +200,11 @@ async def update_user_role(
         user.is_trusted = request.is_trusted
     if request.is_bot_moderator is not None:
         user.is_bot_moderator = request.is_bot_moderator
+    if request.can_edit_watch_rules is not None:
+        user.can_edit_watch_rules = request.can_edit_watch_rules
 
     await session.commit()
-    await session.refresh(user)
-    return user
+    return await get_user(session, user_id)
 
 
 @router.get("/{user_id}/chats", response_model=PaginatedResponse[UserChatResponse])

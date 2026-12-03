@@ -13,7 +13,7 @@ from app.db.models.trust_history import ChatTrustHistory
 from app.db.models.user import User
 from app.db.models.user_chat import UserChat
 from app.db.models.warn import Warn
-from app.services.chat_watch_service import suspicious_name_clause
+from app.services.chat_watch_service import get_name_patterns, suspicious_name_clause
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ async def get_or_create_user(
     if user_id in settings.BOT_ADMINS:
         user.is_bot_moderator = True
         user.is_trusted = True
+        user.can_edit_watch_rules = True
 
     return user
 
@@ -77,6 +78,7 @@ async def get_user(session: AsyncSession, user_id: int) -> User | None:
     if user and user_id in settings.BOT_ADMINS:
         user.is_bot_moderator = True
         user.is_trusted = True
+        user.can_edit_watch_rules = True
 
     return user
 
@@ -134,7 +136,7 @@ async def get_users(
         stmt = stmt.where(_flag_filter(User.is_bot_moderator, is_bot_moderator, admin_ids))
 
     if suspicious_name is not None:
-        clause = suspicious_name_clause()
+        clause = suspicious_name_clause(await get_name_patterns(session))
         stmt = stmt.where(clause if suspicious_name else not_(clause))
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -166,6 +168,7 @@ async def get_users(
         if user.id in settings.BOT_ADMINS:
             user.is_bot_moderator = True
             user.is_trusted = True
+            user.can_edit_watch_rules = True
         final_users.append(user)
 
     return final_users, total
@@ -189,6 +192,7 @@ async def find_users_by_username(session: AsyncSession, username: str) -> list[U
         if user.id in settings.BOT_ADMINS:
             user.is_bot_moderator = True
             user.is_trusted = True
+            user.can_edit_watch_rules = True
 
     return users
 

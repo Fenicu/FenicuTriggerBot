@@ -1,7 +1,7 @@
 """Наблюдение за чатами, подозреваемыми в торговле наркотиками.
 
 Чат ставится на наблюдение автоматически по двум сигналам — подозрительное имя
-автора триггера (SUSPICIOUS_NAME_PATTERNS) и автор-рецидивист (его отмеченный
+автора триггера (шаблоны в таблице watch_name_patterns) и автор-рецидивист (его отмеченный
 триггер лежит в забаненном чате) — либо вручную модератором. Пока чат под
 наблюдением, создание триггеров не пропускает модерацию, авто-доверие не
 выдаётся, а Safe-вердикт воркера превращается в FLAGGED с алертом.
@@ -12,6 +12,7 @@ import asyncio
 import html
 import logging
 import re
+import time
 from functools import lru_cache
 
 from aiogram.exceptions import TelegramRetryAfter
@@ -29,6 +30,7 @@ from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
+from app.db.models.watch_pattern import WatchNamePattern
 from app.schemas.moderation import ModerationCardUpdate
 from app.services.chat_trust_service import revoke_auto_trust
 from app.services.deeplink_service import build_chat_deeplink
@@ -51,30 +53,72 @@ TELEGRAM_SERVICE_USER_IDS = (1087968824, 136817688, 777000)
 
 # ── подозрительные имена ─────────────────────────────────────────────────────
 
+# Шаблоны, которыми миграция засевает watch_name_patterns (копия в f4c1a9e7b2d6)
+DEFAULT_NAME_PATTERNS = (
+    r"(ищу|нужн[а-я]*|требу[а-я]*)\s*(курьер|админ|кладм|минер|минёр|склад|сотрудник)",
+    r"кладмен",
+    r"закладк",
+)
 
-@lru_cache(maxsize=4)
-def _compiled(patterns: tuple[str, ...]) -> tuple[re.Pattern, ...]:
-    return tuple(re.compile(p, re.IGNORECASE) for p in patterns)
+# Бот, API и воркер — разные процессы: правка из админки сбрасывает кэш только у API,
+# остальные подхватывают её по истечении TTL
+NAME_PATTERNS_CACHE_TTL = 30.0
+# "loaded_at" -> время загрузки, "patterns" -> включённые шаблоны
+_patterns_cache: dict[str, object] = {}
 
 
-def _name_text(first_name: str | None, last_name: str | None, username: str | None) -> str:
+def invalidate_name_patterns() -> None:
+    """Сбросить кэш включённых шаблонов в этом процессе."""
+    _patterns_cache.clear()
+
+
+async def get_name_patterns(session: AsyncSession) -> tuple[str, ...]:
+    """Включённые шаблоны подозрительных имён (кэш на NAME_PATTERNS_CACHE_TTL секунд)."""
+    now = time.monotonic()
+    loaded_at = _patterns_cache.get("loaded_at")
+    if isinstance(loaded_at, float) and now - loaded_at < NAME_PATTERNS_CACHE_TTL:
+        return _patterns_cache["patterns"]  # type: ignore[return-value]
+    stmt = select(WatchNamePattern.pattern).where(WatchNamePattern.is_enabled.is_(True)).order_by(WatchNamePattern.id)
+    patterns = tuple((await session.execute(stmt)).scalars().all())
+    _patterns_cache.update(loaded_at=now, patterns=patterns)
+    return patterns
+
+
+@lru_cache(maxsize=64)
+def _compiled(pattern: str) -> re.Pattern:
+    return re.compile(pattern, re.IGNORECASE)
+
+
+def name_text(first_name: str | None, last_name: str | None, username: str | None) -> str:
     return " ".join(part for part in (first_name, last_name, username) if part)
 
 
-def is_suspicious_name(first_name: str | None, last_name: str | None, username: str | None) -> bool:
-    """Совпадает ли "имя фамилия username" с одним из SUSPICIOUS_NAME_PATTERNS."""
-    text = _name_text(first_name, last_name, username)
+def matching_pattern(
+    first_name: str | None, last_name: str | None, username: str | None, patterns: tuple[str, ...] | list[str]
+) -> str | None:
+    """Первый шаблон, совпавший с "имя фамилия username", или None."""
+    text = name_text(first_name, last_name, username)
     if not text:
-        return False
-    return any(p.search(text) for p in _compiled(tuple(settings.SUSPICIOUS_NAME_PATTERNS)))
+        return None
+    return next((p for p in patterns if _compiled(p).search(text)), None)
 
 
-def suspicious_name_clause() -> ColumnElement[bool]:
+def is_suspicious_name(
+    first_name: str | None, last_name: str | None, username: str | None, patterns: tuple[str, ...] | list[str]
+) -> bool:
+    """Совпадает ли "имя фамилия username" с одним из шаблонов."""
+    return matching_pattern(first_name, last_name, username, patterns) is not None
+
+
+def user_name_sql() -> ColumnElement[str]:
+    return func.concat_ws(" ", User.first_name, User.last_name, User.username)
+
+
+def suspicious_name_clause(patterns: tuple[str, ...] | list[str]) -> ColumnElement[bool]:
     """То же условие, что is_suspicious_name, но в SQL (Postgres ~*)."""
-    patterns = settings.SUSPICIOUS_NAME_PATTERNS
     if not patterns:
         return User.id.is_(None)
-    text = func.concat_ws(" ", User.first_name, User.last_name, User.username)
+    text = user_name_sql()
     return or_(*(text.op("~*")(p) for p in patterns))
 
 
@@ -165,7 +209,8 @@ async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None
         return None
 
     user = await session.get(User, user_id)
-    if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username):
+    patterns = await get_name_patterns(session)
+    if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username, patterns):
         return name_reason(user)
 
     offense = await find_offense(session, user_id)
