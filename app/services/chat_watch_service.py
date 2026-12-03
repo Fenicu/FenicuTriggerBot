@@ -1,0 +1,277 @@
+"""Наблюдение за чатами, подозреваемыми в торговле наркотиками.
+
+Чат ставится на наблюдение автоматически по двум сигналам — подозрительное имя
+автора триггера (SUSPICIOUS_NAME_PATTERNS) и автор-рецидивист (его отмеченный
+триггер лежит в забаненном чате) — либо вручную модератором. Пока чат под
+наблюдением, создание триггеров не пропускает модерацию, авто-доверие не
+выдаётся, а Safe-вердикт воркера превращается в FLAGGED с алертом.
+Снятое модератором наблюдение (CLEARED) автоматически не возвращается.
+"""
+
+import logging
+import re
+from functools import lru_cache
+
+from sqlalchemy import ColumnElement, Integer, Select, and_, cast, exists, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
+from app.db.models.moderation_history import ModerationHistory, ModerationStep
+from app.db.models.settings_audit import SettingsAuditLog
+from app.db.models.trigger import ModerationStatus, Trigger
+from app.db.models.user import User
+from app.services.chat_trust_service import revoke_auto_trust
+
+logger = logging.getLogger(__name__)
+
+# Категория триггера, отправленного модераторам только из-за наблюдения за чатом
+WATCH_CATEGORY = "Watch"
+
+_AI_ERROR_REASON = "AI Error"
+# Причина бана из карточки модерации: "Banned via moderation trigger <id> by <user>"
+_CARD_BAN_TRIGGER_RE = r"moderation trigger ([0-9]+)"
+
+
+# ── подозрительные имена ─────────────────────────────────────────────────────
+
+
+@lru_cache(maxsize=4)
+def _compiled(patterns: tuple[str, ...]) -> tuple[re.Pattern, ...]:
+    return tuple(re.compile(p, re.IGNORECASE) for p in patterns)
+
+
+def _name_text(first_name: str | None, last_name: str | None, username: str | None) -> str:
+    return " ".join(part for part in (first_name, last_name, username) if part)
+
+
+def is_suspicious_name(first_name: str | None, last_name: str | None, username: str | None) -> bool:
+    """Совпадает ли "имя фамилия username" с одним из SUSPICIOUS_NAME_PATTERNS."""
+    text = _name_text(first_name, last_name, username)
+    if not text:
+        return False
+    return any(p.search(text) for p in _compiled(tuple(settings.SUSPICIOUS_NAME_PATTERNS)))
+
+
+def suspicious_name_clause() -> ColumnElement[bool]:
+    """То же условие, что is_suspicious_name, но в SQL (Postgres ~*)."""
+    patterns = settings.SUSPICIOUS_NAME_PATTERNS
+    if not patterns:
+        return User.id.is_(None)
+    text = func.concat_ws(" ", User.first_name, User.last_name, User.username)
+    return or_(*(text.op("~*")(p) for p in patterns))
+
+
+def author_display_name(first_name: str | None, last_name: str | None, username: str | None, user_id: int) -> str:
+    """Подпись автора для причины наблюдения: "Имя Фамилия @username (id N)"."""
+    parts = [p for p in (first_name, last_name) if p]
+    if username:
+        parts.append(f"@{username}")
+    if not parts:
+        return f"id {user_id}"
+    return f"{' '.join(parts)} (id {user_id})"
+
+
+def _user_label(user: User | None, user_id: int) -> str:
+    if user is None:
+        return f"id {user_id}"
+    return author_display_name(user.first_name, user.last_name, user.username, user_id)
+
+
+def _chat_label(chat_id: int, title: str | None) -> str:
+    return f"«{title}» ({chat_id})" if title else str(chat_id)
+
+
+# ── рецидивисты ──────────────────────────────────────────────────────────────
+
+
+def _offending_trigger_clause() -> ColumnElement[bool]:
+    """Триггер (в т.ч. удалённый) делает автора нарушителем, если его чат забанен и
+
+    - он FLAGGED не из-за сбоя модели, или
+    - именно на нём модератор забанил чат из карточки модерации.
+    """
+    referenced_id = cast(func.substring(BannedChat.reason, _CARD_BAN_TRIGGER_RE), Integer)
+    banned_from_card = exists().where(
+        ModerationHistory.trigger_id == Trigger.id,
+        ModerationHistory.step == ModerationStep.MANUAL_BANNED,
+    )
+    return and_(
+        Trigger.created_by.is_not(None),
+        Trigger.created_by != 0,
+        or_(
+            and_(
+                Trigger.moderation_status == ModerationStatus.FLAGGED,
+                func.coalesce(Trigger.moderation_reason, "") != _AI_ERROR_REASON,
+            ),
+            Trigger.id == referenced_id,
+            banned_from_card,
+        ),
+    )
+
+
+def _offenses_stmt() -> Select:
+    """(author_id, banned_chat_id, banned_chat_title) по всем нарушениям."""
+    return (
+        select(Trigger.created_by, Trigger.chat_id, Chat.title)
+        .join(BannedChat, BannedChat.chat_id == Trigger.chat_id)
+        .join(Chat, Chat.id == Trigger.chat_id)
+        .where(_offending_trigger_clause())
+    )
+
+
+async def find_offense(session: AsyncSession, user_id: int) -> tuple[int, str | None] | None:
+    """Забаненный чат (id, title), где автор оставил отмеченный триггер, или None."""
+    stmt = _offenses_stmt().where(Trigger.created_by == user_id).order_by(Trigger.id.desc()).limit(1)
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        return None
+    return row[1], row[2]
+
+
+async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None:
+    """Причина поставить чат на наблюдение из-за автора триггера, или None."""
+    user = await session.get(User, user_id)
+    if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username):
+        return f"подозрительное имя автора триггера: {_user_label(user, user_id)}"
+
+    offense = await find_offense(session, user_id)
+    if offense is not None:
+        banned_id, banned_title = offense
+        return (
+            f"автор триггера {_user_label(user, user_id)} оставлял отмеченные триггеры "
+            f"в забаненном чате {_chat_label(banned_id, banned_title)}"
+        )
+    return None
+
+
+# ── состояние наблюдения ─────────────────────────────────────────────────────
+
+
+async def get_watch_reason(session: AsyncSession, chat_id: int) -> str | None:
+    """Причина наблюдения, если чат сейчас под наблюдением, иначе None."""
+    row = (await session.execute(select(Chat.watch_status, Chat.watch_reason).where(Chat.id == chat_id))).first()
+    if row is None or row.watch_status != ChatWatchStatus.WATCHED:
+        return None
+    return row.watch_reason or ""
+
+
+async def _record_audit(
+    session: AsyncSession, chat_id: int, actor_id: int, old_status: str | None, new_status: str, reason: str | None
+) -> None:
+    changes = [{"field": "watch_status", "old": old_status, "new": new_status}]
+    if reason is not None:
+        changes.append({"field": "watch_reason", "old": None, "new": reason})
+    session.add(SettingsAuditLog(chat_id=chat_id, user_id=actor_id, section="other", changes=changes))
+
+
+async def watch_chat(session: AsyncSession, chat_id: int, reason: str, *, actor_id: int | None = None) -> bool:
+    """Поставить чат на наблюдение. True — чат только что поставлен.
+
+    Без actor_id (автоматика) не трогает снятые модератором и забаненные чаты.
+    Коммитит сессию сама, затем снимает авто-доверие и публикует карточку чата.
+    """
+    previous = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
+
+    conditions = [Chat.id == chat_id, Chat.watch_status.is_distinct_from(ChatWatchStatus.WATCHED)]
+    if actor_id is None:
+        conditions.append(Chat.watch_status.is_(None))
+        conditions.append(~exists().where(BannedChat.chat_id == chat_id))
+    stmt = (
+        update(Chat)
+        .where(*conditions)
+        .values(watch_status=ChatWatchStatus.WATCHED, watch_reason=reason, watched_at=func.now())
+        .returning(Chat.id)
+        .execution_options(synchronize_session=False)
+    )
+    if (await session.execute(stmt)).first() is None:
+        await session.commit()
+        return False
+
+    if actor_id is not None:
+        await _record_audit(session, chat_id, actor_id, previous, ChatWatchStatus.WATCHED, reason)
+    await session.commit()
+    logger.info("chat %s put under watch: %s", chat_id, reason)
+
+    try:
+        await revoke_auto_trust(session, chat_id, reason="чат поставлен на наблюдение")
+    except Exception as e:
+        logger.warning("Failed to revoke auto trust for watched chat %s: %s", chat_id, e)
+    await send_chat_watch_card(chat_id)
+    return True
+
+
+async def clear_watch(session: AsyncSession, chat_id: int, *, actor_id: int | None = None) -> bool:
+    """Снять наблюдение: чат помечается CLEARED. True — состояние изменилось."""
+    previous = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
+    stmt = (
+        update(Chat)
+        .where(Chat.id == chat_id, Chat.watch_status.is_distinct_from(ChatWatchStatus.CLEARED))
+        .values(watch_status=ChatWatchStatus.CLEARED)
+        .returning(Chat.id)
+        .execution_options(synchronize_session=False)
+    )
+    if (await session.execute(stmt)).first() is None:
+        await session.commit()
+        return False
+    if actor_id is not None:
+        await _record_audit(session, chat_id, actor_id, previous, ChatWatchStatus.CLEARED, None)
+    await session.commit()
+    logger.info("chat %s watch cleared by %s", chat_id, actor_id)
+    return True
+
+
+async def ensure_watch_for_author(session: AsyncSession, chat_id: int, user_id: int | None) -> bool:
+    """Проверить сигналы по автору нового триггера. True — чат (теперь) под наблюдением."""
+    status = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
+    if status == ChatWatchStatus.WATCHED:
+        return True
+    if status == ChatWatchStatus.CLEARED or not user_id:
+        return False
+
+    reason = await author_watch_reason(session, user_id)
+    if reason is None:
+        return False
+    await watch_chat(session, chat_id, reason)
+    return await get_watch_reason(session, chat_id) is not None
+
+
+async def watch_chats_of_offenders(session: AsyncSession, banned_chat_id: int) -> list[int]:
+    """После бана чата поставить на наблюдение другие чаты его нарушителей.
+
+    Берутся незабаненные и не снятые с наблюдения чаты, где у нарушителя есть
+    неудалённые триггеры. Возвращает id чатов, поставленных на наблюдение.
+    """
+    offenders = _offenses_stmt().where(Trigger.chat_id == banned_chat_id).subquery()
+    banned_title = await session.scalar(select(Chat.title).where(Chat.id == banned_chat_id))
+
+    stmt = (
+        select(Trigger.chat_id, func.min(Trigger.created_by))
+        .join(Chat, Chat.id == Trigger.chat_id)
+        .where(
+            Trigger.created_by.in_(select(offenders.c.created_by)),
+            Trigger.is_deleted.is_(False),
+            Trigger.chat_id != banned_chat_id,
+            Chat.watch_status.is_(None),
+            ~exists().where(BannedChat.chat_id == Trigger.chat_id),
+        )
+        .group_by(Trigger.chat_id)
+        .order_by(Trigger.chat_id)
+    )
+    targets = (await session.execute(stmt)).all()
+
+    watched: list[int] = []
+    for chat_id, author_id in targets:
+        user = await session.get(User, author_id)
+        reason = (
+            f"автор триггера {_user_label(user, author_id)} оставлял отмеченные триггеры "
+            f"в забаненном чате {_chat_label(banned_chat_id, banned_title)}"
+        )
+        if await watch_chat(session, chat_id, reason):
+            watched.append(chat_id)
+    return watched
+
+
+async def send_chat_watch_card(chat_id: int) -> None:
+    """Опубликовать карточку чата под наблюдением в канале модерации."""
+    logger.info("chat %s watch card is not implemented yet", chat_id)

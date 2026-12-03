@@ -66,6 +66,7 @@ from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import AccessLevel, MatchType, ModerationStatus, Trigger
 from app.schemas.moderation import TriggerModerationTask
 from app.services.chat_trust_service import register_false_positive
+from app.services.chat_watch_service import ensure_watch_for_author
 from app.services.daily_stats_service import count_trigger_usage
 from app.services.moderation_history_service import add_history_step
 from app.services.preview_service import generate_preview_url
@@ -206,6 +207,17 @@ async def create_trigger(
     clone = await find_clone(session, chat_id, key_phrase, content, match_type, is_case_sensitive)
     if clone is not None:
         raise DuplicateTriggerError(clone.id)
+
+    # Сигналы наблюдения проверяются на каждом создании; чат под наблюдением
+    # модерацию не пропускает, даже если чат или автор доверенные.
+    try:
+        watched = await ensure_watch_for_author(session, chat_id, created_by)
+    except Exception:
+        logger.exception("Chat watch check failed for chat %s, author %s", chat_id, created_by)
+        await session.rollback()
+        watched = False
+    if watched:
+        skip_moderation = False
 
     moderation_status = ModerationStatus.SAFE if skip_moderation else ModerationStatus.PENDING
 

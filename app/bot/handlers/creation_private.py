@@ -43,7 +43,7 @@ from app.core.config import settings
 from app.core.valkey import valkey
 from app.db.models.chat import Chat
 from app.db.models.chat_variable import ChatVariable
-from app.db.models.trigger import AccessLevel, MatchType
+from app.db.models.trigger import AccessLevel, MatchType, ModerationStatus
 from app.db.models.user import User
 from app.db.models.user_chat import UserChat
 from app.services import trigger_service
@@ -1292,6 +1292,8 @@ async def _save_via_wizard(
         except Exception as e:
             logger.exception("Wizard: create_trigger failed for user %d", user_id)
             return SaveResult(status="db_error", error=str(e))
+        # create_trigger сам отменяет пропуск модерации для чата под наблюдением
+        skip_moderation = trigger.moderation_status != ModerationStatus.PENDING
         return SaveResult(status="ok", trigger_id=trigger.id, skip_moderation=skip_moderation)
     finally:
         # compare-and-delete: удаляем только если ключ всё ещё наш.

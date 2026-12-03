@@ -10,6 +10,7 @@ from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.schemas.moderation import ModerationAlert, ModerationLLMResult, TriggerModerationTask
 from app.services.chat_trust_service import register_moderation_outcome
+from app.services.chat_watch_service import WATCH_CATEGORY, get_watch_reason
 from app.services.moderation_history_service import add_history_step
 from app.services.trigger_service import invalidate_triggers_cache
 from app.worker.image import (
@@ -223,7 +224,21 @@ async def handle_moderation_result(
             logger.warning(f"Trigger {trigger_id} was deleted during moderation, skipping alert")
         return
 
-    if result.category == "Safe":
+    # Чат под наблюдением: Safe-вердикт уходит модераторам как FLAGGED. Тихая
+    # перемодерация старых триггеров алертов не шлёт и вердикт не меняет.
+    watch_reason = None
+    if result.category == "Safe" and not silent:
+        watch_reason = await get_watch_reason(session, chat_id)
+    if watch_reason is not None:
+        category = WATCH_CATEGORY
+        reasoning = f"Чат под наблюдением: {watch_reason}\nЗаключение модели: {result.reasoning}"
+        moderation_reason = reasoning
+    else:
+        category = result.category
+        reasoning = result.reasoning
+        moderation_reason = f"{result.category}: {result.reasoning}"
+
+    if result.category == "Safe" and watch_reason is None:
         trigger.moderation_status = ModerationStatus.SAFE
         trigger.moderation_reason = result.reasoning
         trigger.moderation_category = result.category
@@ -242,17 +257,17 @@ async def handle_moderation_result(
         logger.info(f"Trigger {trigger_id} marked as Safe. Reasoning: {result.reasoning}")
     else:
         trigger.moderation_status = ModerationStatus.FLAGGED
-        trigger.moderation_reason = f"{result.category}: {result.reasoning}"
-        trigger.moderation_category = result.category
+        trigger.moderation_reason = moderation_reason
+        trigger.moderation_category = category
         trigger.moderation_confidence = result.confidence
         await add_history_step(
             session,
             trigger_id,
             ModerationStep.AUTO_FLAGGED,
             details={
-                "category": result.category,
+                "category": category,
                 "confidence": result.confidence,
-                "reasoning": result.reasoning,
+                "reasoning": reasoning,
             },
         )
         if is_primary_moderation:
@@ -265,12 +280,12 @@ async def handle_moderation_result(
             alert = ModerationAlert(
                 trigger_id=trigger_id,
                 chat_id=chat_id,
-                category=result.category,
+                category=category,
                 confidence=result.confidence,
-                reasoning=result.reasoning,
+                reasoning=reasoning,
                 redirect_chain=redirect_chain,
             )
             await broker.publish(alert, "q.moderation.alerts", persist=True)
             await add_history_step(session, trigger_id, ModerationStep.ALERT_SENT)
             await session.commit()
-        logger.info(f"Trigger {trigger_id} flagged as {result.category}. Reasoning: {result.reasoning}")
+        logger.info(f"Trigger {trigger_id} flagged as {category}. Reasoning: {reasoning}")

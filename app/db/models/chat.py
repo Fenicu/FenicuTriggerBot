@@ -1,7 +1,8 @@
 from datetime import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -9,6 +10,14 @@ from app.db.models.base import Base
 
 if TYPE_CHECKING:
     from app.db.models.user_chat import UserChat
+
+
+class ChatWatchStatus(StrEnum):
+    """Наблюдение за чатом: NULL — не под наблюдением."""
+
+    WATCHED = "watched"
+    # Модератор снял наблюдение: автоматически чат больше не ставится
+    CLEARED = "cleared"
 
 
 class Chat(Base):
@@ -58,6 +67,10 @@ class Chat(Base):
     tags_daily_message_limit: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
     tags_daily_reaction_limit: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     settings_locked_sections: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
+    watch_status: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    watch_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    watched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     users: Mapped[list["UserChat"]] = relationship("UserChat", back_populates="chat")
 

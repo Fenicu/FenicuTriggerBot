@@ -11,7 +11,7 @@ from app.api.deps import _get_admin_from_auth_info, get_current_admin, validate_
 from app.core.config import settings
 from app.core.database import async_session_factory, get_db
 from app.core.valkey import valkey
-from app.db.models.chat import Chat
+from app.db.models.chat import Chat, ChatWatchStatus
 from app.db.models.trigger import MatchType, Trigger
 from app.db.models.user import User
 from app.schemas.moderation import ModerationHistoryListResponse, ModerationHistoryRead
@@ -59,7 +59,10 @@ def _skip_moderation(admin: User, chat: Chat | None) -> bool:
     Доверенный чат (Chat.is_trusted) освобождает от модерации так же, как в боте
     (см. app/bot/handlers/creation.py) — иначе триггер, созданный через вебапп
     в доверенном чате, всё равно уходил бы на LLM.
+    Чат под наблюдением модерацию не пропускает никогда.
     """
+    if chat is not None and chat.watch_status == ChatWatchStatus.WATCHED:
+        return False
     return (
         admin.is_trusted or admin.is_bot_moderator or admin.id in settings.BOT_ADMINS or bool(chat and chat.is_trusted)
     )

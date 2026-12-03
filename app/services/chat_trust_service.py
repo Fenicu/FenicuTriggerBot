@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.instance import bot
 from app.core.config import settings
-from app.db.models.chat import Chat
+from app.db.models.chat import Chat, ChatWatchStatus
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.trust_history import ChatTrustHistory
 from app.services.deeplink_service import build_chat_deeplink
@@ -170,7 +170,7 @@ async def register_false_positive(session: AsyncSession, chat_id: int) -> bool:
     return changed
 
 
-async def revoke_auto_trust(session: AsyncSession, chat_id: int) -> bool:
+async def revoke_auto_trust(session: AsyncSession, chat_id: int, *, reason: str = "сработал флаг модерации") -> bool:
     """Снимает автоматически выданное доверие чата напрямую.
 
     Доверие, выданное человеком (trust_auto_granted=False), не трогает.
@@ -179,7 +179,7 @@ async def revoke_auto_trust(session: AsyncSession, chat_id: int) -> bool:
     changed, title = await _revoke_trust(session, chat_id)
     await session.commit()
     if changed:
-        await _notify_trust_change(chat_id, title, granted=False, reason="сработал флаг модерации")
+        await _notify_trust_change(chat_id, title, granted=False, reason=reason)
     return changed
 
 
@@ -189,10 +189,15 @@ async def _grant_trust(session: AsyncSession, chat_id: int, *, reason: str) -> t
     Не коммитит и не уведомляет канал модерации сама -- это делает вызывающий код ПОСЛЕ
     своего commit (см. defect #6 ревью): уведомление до успешного коммита может разойтись
     с фактическим состоянием, если коммит упадёт.
+    Чату под наблюдением доверие автоматически не выдаётся.
     """
     stmt = (
         update(Chat)
-        .where(Chat.id == chat_id, Chat.is_trusted.is_(False))
+        .where(
+            Chat.id == chat_id,
+            Chat.is_trusted.is_(False),
+            Chat.watch_status.is_distinct_from(ChatWatchStatus.WATCHED),
+        )
         .values(is_trusted=True, trust_auto_granted=True)
         .returning(Chat.id, Chat.title)
     )

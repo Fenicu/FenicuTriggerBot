@@ -1,0 +1,101 @@
+"""Наблюдение за чатом во всех путях создания триггера."""
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from app.db.models.chat import ChatWatchStatus
+from app.db.models.trigger import ModerationStatus, Trigger
+from app.services import chat_trust_service, chat_watch_service, trigger_service
+
+from tests.factories import create_banned_chat, create_chat, create_trigger, create_user
+
+
+@pytest.fixture(autouse=True)
+def externals(monkeypatch):
+    monkeypatch.setattr(chat_trust_service, "bot", AsyncMock())
+    card = AsyncMock()
+    monkeypatch.setattr(chat_watch_service, "send_chat_watch_card", card)
+    broker = MagicMock()
+    broker.publish = AsyncMock()
+    valkey = MagicMock()
+    for name in ("get", "set", "delete", "incr", "exists"):
+        setattr(valkey, name, AsyncMock(return_value=None))
+    with (
+        patch.object(trigger_service, "broker", broker),
+        patch.object(trigger_service, "valkey", valkey),
+    ):
+        yield {"card": card, "broker": broker}
+
+
+async def _status(session, trigger_id: int) -> ModerationStatus:
+    trigger = await session.get(Trigger, trigger_id)
+    await session.refresh(trigger)
+    return trigger.moderation_status
+
+
+async def test_create_trigger_in_watched_chat_never_skips_moderation(db_session, externals):
+    user = await create_user(db_session)
+    chat = await create_chat(db_session, watch_status=ChatWatchStatus.WATCHED, watch_reason="r")
+    await db_session.commit()
+
+    trigger = await trigger_service.create_trigger(
+        db_session, chat.id, "key", {"text": "hi"}, created_by=user.id, skip_moderation=True
+    )
+
+    assert await _status(db_session, trigger.id) == ModerationStatus.PENDING
+    externals["broker"].publish.assert_awaited_once()
+
+
+async def test_create_trigger_by_suspicious_author_watches_chat_and_moderates(db_session, externals):
+    user = await create_user(db_session, first_name="Ищу курьера")
+    chat = await create_chat(db_session, is_trusted=True, trust_auto_granted=True)
+    await db_session.commit()
+
+    trigger = await trigger_service.create_trigger(
+        db_session, chat.id, "key", {"text": "hi"}, created_by=user.id, skip_moderation=True
+    )
+
+    assert await _status(db_session, trigger.id) == ModerationStatus.PENDING
+    await db_session.refresh(chat)
+    assert chat.watch_status == ChatWatchStatus.WATCHED
+    assert chat.is_trusted is False
+    externals["card"].assert_awaited_once_with(chat.id)
+
+
+async def test_create_trigger_by_repeat_offender_watches_chat(db_session):
+    user = await create_user(db_session)
+    banned = await create_chat(db_session)
+    await create_trigger(
+        db_session, banned.id, user.id, moderation_status=ModerationStatus.FLAGGED, moderation_reason="Drugs: x"
+    )
+    await create_banned_chat(db_session, banned.id)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    await trigger_service.create_trigger(db_session, chat.id, "key", {"text": "hi"}, created_by=user.id)
+
+    await db_session.refresh(chat)
+    assert chat.watch_status == ChatWatchStatus.WATCHED
+
+
+async def test_create_trigger_in_cleared_chat_keeps_skip(db_session):
+    user = await create_user(db_session, first_name="Ищу курьера")
+    chat = await create_chat(db_session, watch_status=ChatWatchStatus.CLEARED)
+    await db_session.commit()
+
+    trigger = await trigger_service.create_trigger(
+        db_session, chat.id, "key", {"text": "hi"}, created_by=user.id, skip_moderation=True
+    )
+
+    assert await _status(db_session, trigger.id) == ModerationStatus.SAFE
+
+
+async def test_api_skip_moderation_is_off_for_watched_chat(db_session):
+    from app.api.v1.endpoints.triggers import _skip_moderation
+
+    admin = await create_user(db_session, is_bot_moderator=True)
+    watched = await create_chat(db_session, is_trusted=True, watch_status=ChatWatchStatus.WATCHED)
+    plain = await create_chat(db_session)
+
+    assert _skip_moderation(admin, watched) is False
+    assert _skip_moderation(admin, plain) is True

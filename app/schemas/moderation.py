@@ -34,7 +34,7 @@ class ModerationLLMResult(BaseModel):
 class ModerationAlert(BaseModel):
     trigger_id: int
     chat_id: int
-    category: Literal["Drugs", "Porn", "Scam", "Violence", "PersonalData", "Safe", "Error"]
+    category: Literal["Drugs", "Porn", "Scam", "Violence", "PersonalData", "Safe", "Error", "Watch"]
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     reasoning: str | None = None
     transcript: str | None = None
