@@ -93,6 +93,19 @@ def _chat_label(chat_id: int, title: str | None) -> str:
     return f"«{title}» ({chat_id})" if title else str(chat_id)
 
 
+def name_reason(user: User) -> str:
+    """Причина наблюдения по сигналу «подозрительное имя»."""
+    return f"подозрительное имя автора триггера: {_user_label(user, user.id)}"
+
+
+def offense_reason(user: User | None, user_id: int, banned_chat_id: int, banned_title: str | None) -> str:
+    """Причина наблюдения по сигналу «автор-рецидивист»."""
+    return (
+        f"автор триггера {_user_label(user, user_id)} оставлял отмеченные триггеры "
+        f"в забаненном чате {_chat_label(banned_chat_id, banned_title)}"
+    )
+
+
 # ── рецидивисты ──────────────────────────────────────────────────────────────
 
 
@@ -121,7 +134,7 @@ def _offending_trigger_clause() -> ColumnElement[bool]:
     )
 
 
-def _offenses_stmt() -> Select:
+def offenses_stmt() -> Select:
     """(author_id, banned_chat_id, banned_chat_title) по всем нарушениям."""
     return (
         select(Trigger.created_by, Trigger.chat_id, Chat.title)
@@ -133,7 +146,7 @@ def _offenses_stmt() -> Select:
 
 async def find_offense(session: AsyncSession, user_id: int) -> tuple[int, str | None] | None:
     """Забаненный чат (id, title), где автор оставил отмеченный триггер, или None."""
-    stmt = _offenses_stmt().where(Trigger.created_by == user_id).order_by(Trigger.id.desc()).limit(1)
+    stmt = offenses_stmt().where(Trigger.created_by == user_id).order_by(Trigger.id.desc()).limit(1)
     row = (await session.execute(stmt)).first()
     if row is None:
         return None
@@ -144,15 +157,11 @@ async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None
     """Причина поставить чат на наблюдение из-за автора триггера, или None."""
     user = await session.get(User, user_id)
     if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username):
-        return f"подозрительное имя автора триггера: {_user_label(user, user_id)}"
+        return name_reason(user)
 
     offense = await find_offense(session, user_id)
     if offense is not None:
-        banned_id, banned_title = offense
-        return (
-            f"автор триггера {_user_label(user, user_id)} оставлял отмеченные триггеры "
-            f"в забаненном чате {_chat_label(banned_id, banned_title)}"
-        )
+        return offense_reason(user, user_id, *offense)
     return None
 
 
@@ -253,7 +262,7 @@ async def watch_chats_of_offenders(session: AsyncSession, banned_chat_id: int) -
     Берутся незабаненные и не снятые с наблюдения чаты, где у нарушителя есть
     неудалённые триггеры. Возвращает id чатов, поставленных на наблюдение.
     """
-    offenders = _offenses_stmt().where(Trigger.chat_id == banned_chat_id).subquery()
+    offenders = offenses_stmt().where(Trigger.chat_id == banned_chat_id).subquery()
     banned_title = await session.scalar(select(Chat.title).where(Chat.id == banned_chat_id))
 
     stmt = (
@@ -274,10 +283,7 @@ async def watch_chats_of_offenders(session: AsyncSession, banned_chat_id: int) -
     watched: list[int] = []
     for chat_id, author_id in targets:
         user = await session.get(User, author_id)
-        reason = (
-            f"автор триггера {_user_label(user, author_id)} оставлял отмеченные триггеры "
-            f"в забаненном чате {_chat_label(banned_chat_id, banned_title)}"
-        )
+        reason = offense_reason(user, author_id, banned_chat_id, banned_title)
         if await watch_chat(session, chat_id, reason):
             watched.append(chat_id)
     return watched
