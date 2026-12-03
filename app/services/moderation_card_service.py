@@ -12,7 +12,7 @@ from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.db.models.moderation_card import ModerationCard, ModerationCardKind
 from app.db.models.user import User
-from app.schemas.moderation import CHAT_CARD_ACTIONS, ModerationCardUpdate
+from app.schemas.moderation import ModerationCardUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +70,13 @@ async def publish_card_update(card_update: ModerationCardUpdate) -> None:
 
 def _open_cards_scope(card_update: ModerationCardUpdate) -> list:
     conditions = [ModerationCard.is_open.is_(True)]
-    if card_update.action in CHAT_CARD_ACTIONS:
+    if card_update.action == "chat_banned":
         conditions.append(ModerationCard.chat_id == card_update.chat_id)
+        return conditions
+    if card_update.action == "watch_cleared":
+        # Снятие наблюдения не решает судьбу отмеченных триггеров чата
+        conditions.append(ModerationCard.chat_id == card_update.chat_id)
+        conditions.append(ModerationCard.kind == ModerationCardKind.CHAT_WATCH)
         return conditions
     conditions.append(ModerationCard.kind == ModerationCardKind.TRIGGER)
     if card_update.trigger_id is not None:

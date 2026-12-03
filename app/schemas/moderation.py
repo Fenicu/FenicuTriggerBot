@@ -42,7 +42,7 @@ class ModerationAlert(BaseModel):
 
 
 CardUpdateAction = Literal["approved", "deleted", "deleted_in_chat", "requeued", "chat_banned", "watch_cleared"]
-# Решения по чату закрывают все открытые карточки чата, остальные — карточки триггера
+# Решения по чату: бан закрывает все карточки чата, снятие наблюдения — только карточку чата
 CHAT_CARD_ACTIONS: frozenset[str] = frozenset({"chat_banned", "watch_cleared"})
 
 
@@ -50,7 +50,8 @@ class ModerationCardUpdate(BaseModel):
     """Решение, принятое вне кнопок карточки: открытые карточки нужно закрыть.
 
     trigger_id — карточки этого триггера; без него deleted_in_chat закрывает карточки
-    всех триггеров чата (удалены все триггеры чата разом).
+    всех триггеров чата (удалены все триггеры чата разом). chat_banned закрывает все
+    карточки чата, watch_cleared — только карточки чата под наблюдением.
     """
 
     action: CardUpdateAction

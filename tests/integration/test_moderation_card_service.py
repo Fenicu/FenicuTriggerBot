@@ -129,6 +129,15 @@ async def test_claim_chat_decision_takes_all_open_cards_of_chat(db_session, card
     assert await _claimed_ids(update) == {1, 2, 3, 4}
 
 
+async def test_claim_watch_cleared_takes_only_watch_cards_of_chat(db_session, cards):
+    update = ModerationCardUpdate(action="watch_cleared", chat_id=-100900, actor="mod")
+
+    assert await _claimed_ids(update) == {4}
+
+    by_message = {c.message_id: c for c in await _cards(db_session)}
+    assert [by_message[i].is_open for i in (1, 2, 3)] == [True, True, True]
+
+
 async def test_claim_bulk_delete_in_chat_takes_only_trigger_cards(db_session, cards):
     update = ModerationCardUpdate(action="deleted_in_chat", chat_id=-100900)
 

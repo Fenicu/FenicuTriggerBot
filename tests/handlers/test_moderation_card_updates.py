@@ -97,6 +97,18 @@ async def test_chat_decision_closes_trigger_and_watch_cards(db_session, bot):
     assert [cards[i].is_open for i in (1, 2, 3, 4)] == [False, False, False, True]
 
 
+async def test_watch_cleared_closes_only_watch_card(db_session, bot):
+    await _add(db_session, 1)
+    await _add(db_session, 2, kind=ModerationCardKind.CHAT_WATCH, trigger_id=None)
+    await _add(db_session, 3, kind=ModerationCardKind.CHAT_WATCH, trigger_id=None, chat_id=-100901)
+
+    await _handle_card_update(ModerationCardUpdate(action="watch_cleared", chat_id=CHAT, actor="mod"))
+
+    assert set(_edits(bot)) == {2}
+    cards = await _by_message(db_session)
+    assert [cards[i].is_open for i in (1, 2, 3)] == [True, False, True]
+
+
 async def test_media_edit_failure_falls_back_without_media(db_session, bot):
     await _add(db_session, 1, media_file_id="PHOTO1", media_type="photo")
     bot.edit_message_text.side_effect = [Exception("media boom"), None]

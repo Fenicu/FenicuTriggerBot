@@ -241,7 +241,7 @@ async def clear_watch(
 ) -> bool:
     """Снять наблюдение: чат помечается CLEARED. True — состояние изменилось.
 
-    Открытые карточки чата закрываются; notify_cards=False — их закрывает вызывающий.
+    Открытые карточки наблюдения за чатом закрываются; notify_cards=False — их закрывает вызывающий.
     """
     previous = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
     stmt = (
