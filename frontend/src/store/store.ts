@@ -61,6 +61,10 @@ interface AppState {
   stats: Stats | null;
   setStats: (stats: Stats) => void;
 
+  // Чаты под наблюдением, ждущие решения (значок в навигации)
+  watchPending: number | null;
+  setWatchPending: (count: number) => void;
+
   // Toasts
   toasts: Toast[];
   addToast: (message: string, type?: ToastType, duration?: number) => void;
@@ -150,6 +154,9 @@ export const useAppStore = create<AppState>()(
       stats: null,
       setStats: (stats) => set({ stats }),
 
+      watchPending: null,
+      setWatchPending: (count) => set({ watchPending: count }),
+
       // Toasts
       toasts: [],
       addToast: (message, type = 'info', duration = 3000) => {
@@ -232,6 +239,7 @@ export const useToasts = () => useAppStore((state) => state.toasts);
 export const useConfirmModal = () => useAppStore((state) => state.confirmModal);
 export const usePromptModal = () => useAppStore((state) => state.promptModal);
 export const useStats = () => useAppStore((state) => state.stats);
+export const useWatchPending = () => useAppStore((state) => state.watchPending);
 
 // ============ Actions (for cleaner imports) ============
 
@@ -245,6 +253,7 @@ export const {
   setAuth,
   logout,
   setStats,
+  setWatchPending,
   setGlobalLoading,
 } = useAppStore.getState();
 

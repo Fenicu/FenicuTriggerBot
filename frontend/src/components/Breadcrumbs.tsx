@@ -7,6 +7,7 @@ const routeNameMap: Record<string, string> = {
   'chats': 'Чаты',
   'triggers': 'Триггеры',
   'captcha': 'Капча',
+  'watch': 'Наблюдение',
 };
 
 const Breadcrumbs: React.FC = () => {

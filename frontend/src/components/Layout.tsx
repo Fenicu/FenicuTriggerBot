@@ -1,17 +1,51 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { Users, MessageSquare, BarChart3, Zap } from 'lucide-react';
+import { Users, MessageSquare, BarChart3, Zap, Eye } from 'lucide-react';
 import { MAIN_SCROLL_ELEMENT_ID } from '../lib/chatsListSnapshot';
+import { watchApi } from '../api/client';
+import { setWatchPending, useWatchPending } from '../store/store';
+import { badgeCount } from '../lib/watch';
+
+const WATCH_POLL_MS = 60_000;
+
+const CountBadge: React.FC<{ value: string; className: string }> = ({ value, className }) => (
+  <span
+    className={`min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center ${className}`}
+  >
+    {value}
+  </span>
+);
 
 const Layout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const watchBadge = badgeCount(useWatchPending());
+
+  // Счётчик значка: при смене страницы и раз в минуту
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      watchApi
+        .getSummary()
+        .then((s) => {
+          if (!cancelled) setWatchPending(s.pending);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, WATCH_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [location.pathname]);
 
   const tabs = [
     { path: '/', icon: BarChart3, label: 'Главная' },
     { path: '/users', icon: Users, label: 'Пользователи' },
     { path: '/chats', icon: MessageSquare, label: 'Чаты' },
     { path: '/triggers', icon: Zap, label: 'Триггеры' },
+    { path: '/watch', icon: Eye, label: 'Наблюдение', badge: watchBadge },
   ];
 
   return (
@@ -39,6 +73,7 @@ const Layout: React.FC = () => {
               >
                 <tab.icon size={20} />
                 <span className="font-medium">{tab.label}</span>
+                {tab.badge && <CountBadge value={tab.badge} className="ml-auto" />}
               </button>
             );
           })}
@@ -65,7 +100,10 @@ const Layout: React.FC = () => {
                   isActive ? 'text-button' : 'text-hint'
                 }`}
               >
-                <tab.icon size={24} />
+                <span className="relative">
+                  <tab.icon size={24} />
+                  {tab.badge && <CountBadge value={tab.badge} className="absolute -top-1.5 -right-2.5" />}
+                </span>
                 <span className="text-[10px] mt-1">{tab.label}</span>
               </button>
             );

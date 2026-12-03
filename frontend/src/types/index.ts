@@ -21,8 +21,13 @@ export interface User {
   is_bot: boolean;
   is_bot_moderator: boolean;
   is_trusted: boolean;
+  can_edit_watch_rules?: boolean;
   is_gban: boolean;
   created_at: string;
+}
+
+export interface CurrentUser extends User {
+  is_bot_admin: boolean;
 }
 
 export interface Chat {
@@ -79,6 +84,7 @@ export interface ChatUser {
 export interface UpdateUserRoleRequest {
   is_trusted?: boolean;
   is_bot_moderator?: boolean;
+  can_edit_watch_rules?: boolean;
 }
 
 export interface BanChatRequest {
@@ -312,4 +318,105 @@ declare global {
       };
     };
   }
+}
+
+// ============ Наблюдение ============
+
+export type WatchQueueFilter = 'pending' | 'watched' | 'cleared';
+
+export interface WatchSummary {
+  pending: number;
+  watched: number;
+  cleared: number;
+  offenders: number;
+  suspicious_users: number;
+  can_edit_rules: boolean;
+}
+
+export interface WatchQueueItem {
+  chat_id: number;
+  title?: string | null;
+  username?: string | null;
+  photo_id?: string | null;
+  watch_status?: string | null;
+  watch_reason?: string | null;
+  watched_at?: string | null;
+  watched_by?: string | null;
+  cleared_by?: string | null;
+  cleared_at?: string | null;
+  triggers_total: number;
+  triggers_new: number;
+  triggers_pending: number;
+}
+
+export interface WatchChatRef {
+  chat_id: number;
+  title?: string | null;
+  photo_id?: string | null;
+  watch_status?: string | null;
+  is_banned: boolean;
+  triggers: number;
+  is_member: boolean;
+}
+
+export interface WatchOffender {
+  user_id: number;
+  first_name?: string | null;
+  last_name?: string | null;
+  username?: string | null;
+  banned_chats: WatchChatRef[];
+  active_chats: WatchChatRef[];
+  watchable_chats: number;
+}
+
+export interface WatchSuspiciousUser {
+  user_id: number;
+  first_name?: string | null;
+  last_name?: string | null;
+  username?: string | null;
+  pattern?: string | null;
+  chats: WatchChatRef[];
+  chats_total: number;
+}
+
+export interface WatchPattern {
+  id: number;
+  pattern: string;
+  is_enabled: boolean;
+  created_by?: number | null;
+  created_at: string;
+  matched_users: number;
+}
+
+export interface WatchPatternList {
+  items: WatchPattern[];
+  can_edit: boolean;
+}
+
+export interface WatchPatternPreview {
+  matched_users: number;
+  samples: { user_id: number; name: string; username?: string | null }[];
+  new_chats: number;
+}
+
+export interface WatchDryRunItem {
+  chat_id: number;
+  title?: string | null;
+  triggers: number;
+  reason: string;
+}
+
+export interface WatchDryRun {
+  items: WatchDryRunItem[];
+  total: number;
+}
+
+export interface WatchBackfillProgress {
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  total: number;
+  processed: number;
+  watched: number;
+  started_by?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 }

@@ -23,6 +23,17 @@ import type {
   ChatFullSettings,
   UpdateChatSettings,
   WelcomeMediaResponse,
+  CurrentUser,
+  WatchBackfillProgress,
+  WatchDryRun,
+  WatchOffender,
+  WatchPattern,
+  WatchPatternList,
+  WatchPatternPreview,
+  WatchQueueFilter,
+  WatchQueueItem,
+  WatchSummary,
+  WatchSuspiciousUser,
 } from '../types';
 
 // ============ Axios Instance ============
@@ -100,9 +111,12 @@ apiClient.interceptors.response.use(
     // - 403 on media token (не бот-админ: медиа в предпросмотре просто не показывается)
     const isPhotoRequest = error.config?.url?.endsWith('/photo');
     const isMediaTokenRequest = error.config?.url === '/media/token';
+    // - 400 на живом предпросмотре шаблона: ошибка показывается под полем ввода
+    const isPatternPreview = error.config?.url === '/watch/patterns/preview';
     const shouldShowToast = error.response?.status !== 401 &&
       !(error.response?.status === 404 && isPhotoRequest) &&
-      !(error.response?.status === 403 && isMediaTokenRequest);
+      !(error.response?.status === 403 && isMediaTokenRequest) &&
+      !(error.response?.status === 400 && isPatternPreview);
 
     if (shouldShowToast) {
       toast.error(message);
@@ -292,6 +306,11 @@ export interface GetUsersParams {
 }
 
 export const usersApi = {
+  getMe: async () => {
+    const response = await apiClient.get<CurrentUser>('/users/me');
+    return response.data;
+  },
+
   getAll: async (params: GetUsersParams) => {
     const response = await apiClient.get<PaginatedResponse<User>>('/users', { params });
     return response.data;
@@ -412,6 +431,74 @@ export const chatsApi = {
 
   getAuditLog: async (id: number, params?: { page?: number; limit?: number }) => {
     const response = await apiClient.get<PaginatedResponse<AuditLogEntry>>(`/chats/${id}/audit-log`, { params });
+    return response.data;
+  },
+};
+
+// ============ Watch API ============
+
+export const watchApi = {
+  getSummary: async () => {
+    const response = await apiClient.get<WatchSummary>('/watch/summary');
+    return response.data;
+  },
+
+  getQueue: async (params: { filter: WatchQueueFilter; page?: number; limit?: number }) => {
+    const response = await apiClient.get<PaginatedResponse<WatchQueueItem>>('/watch/queue', { params });
+    return response.data;
+  },
+
+  getOffenders: async (params: { page?: number; limit?: number }) => {
+    const response = await apiClient.get<PaginatedResponse<WatchOffender>>('/watch/offenders', { params });
+    return response.data;
+  },
+
+  watchOffenderChats: async (userId: number) => {
+    const response = await apiClient.post<{ watched: number[] }>(`/watch/offenders/${userId}/watch`);
+    return response.data;
+  },
+
+  getSuspiciousUsers: async (params: { page?: number; limit?: number }) => {
+    const response = await apiClient.get<PaginatedResponse<WatchSuspiciousUser>>('/watch/suspicious-users', { params });
+    return response.data;
+  },
+
+  getPatterns: async () => {
+    const response = await apiClient.get<WatchPatternList>('/watch/patterns');
+    return response.data;
+  },
+
+  createPattern: async (pattern: string) => {
+    const response = await apiClient.post<WatchPattern>('/watch/patterns', { pattern });
+    return response.data;
+  },
+
+  updatePattern: async (id: number, data: { pattern?: string; is_enabled?: boolean }) => {
+    const response = await apiClient.patch<WatchPattern>(`/watch/patterns/${id}`, data);
+    return response.data;
+  },
+
+  deletePattern: async (id: number) => {
+    await apiClient.delete(`/watch/patterns/${id}`);
+  },
+
+  previewPattern: async (pattern: string, signal?: AbortSignal) => {
+    const response = await apiClient.post<WatchPatternPreview>('/watch/patterns/preview', { pattern }, { signal });
+    return response.data;
+  },
+
+  dryRun: async (pattern?: string) => {
+    const response = await apiClient.post<WatchDryRun>('/watch/backfill/dry-run', pattern ? { pattern } : {});
+    return response.data;
+  },
+
+  runBackfill: async () => {
+    const response = await apiClient.post<WatchBackfillProgress>('/watch/backfill/run');
+    return response.data;
+  },
+
+  getBackfillProgress: async () => {
+    const response = await apiClient.get<WatchBackfillProgress>('/watch/backfill/progress');
     return response.data;
   },
 };

@@ -13,6 +13,7 @@ import Toggle from '../components/ui/Toggle';
 import Skeleton from '../components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { formatDate, formatDateTime } from '../lib/dateFormat';
+import { useCurrentUser } from '../hooks/useCurrentUser';
 import { contentTypeConfig, getContentPreviewText, getContentType } from '../lib/triggerContent';
 
 // Автораскрытие чатов с триггерами без клика, пока их немного -- владелец
@@ -29,6 +30,7 @@ const InfoRow = ({ label, value }: { label: string; value: React.ReactNode }) =>
 const UserDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const currentUser = useCurrentUser();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [chats, setChats] = useState<UserChat[]>([]);
@@ -222,7 +224,7 @@ const UserDetails: React.FC = () => {
     }
   };
 
-  const toggleRole = async (role: 'is_trusted' | 'is_bot_moderator') => {
+  const toggleRole = async (role: 'is_trusted' | 'is_bot_moderator' | 'can_edit_watch_rules') => {
     if (!user || !id) return;
     try {
       const updatedUser = await usersApi.updateRole(parseInt(id), {
@@ -289,10 +291,23 @@ const UserDetails: React.FC = () => {
               <span className="text-hint">Доверенный</span>
               <Toggle value={user.is_trusted} onChange={() => toggleRole('is_trusted')} />
             </div>
-            <div className="flex justify-between items-center py-2.5">
+            <div className={`flex justify-between items-center py-2.5 ${currentUser?.is_bot_admin ? 'border-b border-border' : ''}`}>
               <span className="text-hint">Модератор бота</span>
               <Toggle value={user.is_bot_moderator} onChange={() => toggleRole('is_bot_moderator')} />
             </div>
+            {currentUser?.is_bot_admin && (
+              <div className="flex justify-between items-center gap-3 py-2.5">
+                <div className="min-w-0">
+                  <span className="text-hint">Правка правил наблюдения</span>
+                  <span className="block text-xs text-hint/80 mt-0.5">Шаблоны имён и постановка на наблюдение по базе</span>
+                </div>
+                <Toggle
+                  value={Boolean(user.can_edit_watch_rules)}
+                  onChange={() => toggleRole('can_edit_watch_rules')}
+                  ariaLabel="Правка правил наблюдения"
+                />
+              </div>
+            )}
           </Card>
         </div>
 

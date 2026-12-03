@@ -12,6 +12,7 @@ import ChatsPage from './pages/Chats';
 import ChatDetails from './pages/ChatDetails';
 import ChatTriggers from './pages/ChatTriggers';
 import TriggersPage from './pages/Triggers';
+import WatchPage from './pages/Watch';
 import Login from './pages/Login';
 import CaptchaPage from './pages/Captcha';
 import ChatSettings from './pages/ChatSettings';
@@ -60,6 +61,7 @@ const App: React.FC = () => {
             <Route path="chats/:id" element={<ChatDetails />} />
             <Route path="chats/:id/triggers" element={<ChatTriggers />} />
             <Route path="triggers" element={<TriggersPage />} />
+            <Route path="watch" element={<WatchPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
