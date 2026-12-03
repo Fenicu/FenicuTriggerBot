@@ -64,10 +64,11 @@ from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import AccessLevel, MatchType, ModerationStatus, Trigger
-from app.schemas.moderation import TriggerModerationTask
+from app.schemas.moderation import ModerationCardUpdate, TriggerModerationTask
 from app.services.chat_trust_service import register_false_positive
 from app.services.chat_watch_service import ensure_watch_for_author
 from app.services.daily_stats_service import count_trigger_usage
+from app.services.moderation_card_service import publish_card_update
 from app.services.moderation_history_service import add_history_step
 from app.services.preview_service import generate_preview_url
 from app.services.rich_html import degrade_to_html
@@ -289,7 +290,9 @@ async def clear_processing_status(trigger_id: int) -> None:
     await valkey.delete(f"trigger_processing:{trigger_id}")
 
 
-async def approve_trigger(session: AsyncSession, trigger_id: int, admin_id: int) -> Trigger | None:
+async def approve_trigger(
+    session: AsyncSession, trigger_id: int, admin_id: int, *, actor: str | None = None, via_admin: bool = False
+) -> Trigger | None:
     """Одобрить триггер.
 
     Условный UPDATE (moderation_status = прежнее значение) вместо read-then-write:
@@ -338,11 +341,18 @@ async def approve_trigger(session: AsyncSession, trigger_id: int, admin_id: int)
 
     await session.refresh(trigger)
     await invalidate_triggers_cache(trigger.chat_id)
+    await publish_card_update(
+        ModerationCardUpdate(
+            action="approved", trigger_id=trigger_id, chat_id=trigger.chat_id, actor=actor, via_admin=via_admin
+        )
+    )
 
     return trigger
 
 
-async def requeue_trigger(session: AsyncSession, trigger_id: int) -> Trigger | None:
+async def requeue_trigger(
+    session: AsyncSession, trigger_id: int, *, actor: str | None = None, via_admin: bool = False
+) -> Trigger | None:
     """Отправить триггер на перепроверку."""
     trigger = await get_trigger_by_id(session, trigger_id)
     if not trigger:
@@ -352,6 +362,11 @@ async def requeue_trigger(session: AsyncSession, trigger_id: int) -> Trigger | N
     await add_history_step(session, trigger_id, ModerationStep.REQUEUED)
     await session.commit()
     await session.refresh(trigger)
+    await publish_card_update(
+        ModerationCardUpdate(
+            action="requeued", trigger_id=trigger_id, chat_id=trigger.chat_id, actor=actor, via_admin=via_admin
+        )
+    )
 
     task = build_moderation_task(trigger, user_id=trigger.created_by)
 
@@ -747,6 +762,9 @@ async def delete_trigger_by_key(session: AsyncSession, chat_id: int, key_phrase:
         trigger.deleted_at = datetime.now(UTC)
         await session.commit()
         await invalidate_triggers_cache(chat_id)
+        await publish_card_update(
+            ModerationCardUpdate(action="deleted_in_chat", trigger_id=trigger.id, chat_id=chat_id)
+        )
         return True
     return False
 
@@ -829,8 +847,19 @@ async def update_trigger(session: AsyncSession, trigger_id: int, **kwargs) -> Tr
     return trigger
 
 
-async def delete_trigger_by_id(session: AsyncSession, trigger_id: int) -> bool:
-    """Мягко удалить триггер по ID (сохраняет данные для аудита)."""
+async def delete_trigger_by_id(
+    session: AsyncSession,
+    trigger_id: int,
+    *,
+    actor: str | None = None,
+    via_admin: bool = False,
+    notify_cards: bool = True,
+) -> bool:
+    """Мягко удалить триггер по ID (сохраняет данные для аудита).
+
+    actor — модератор; без него удаление считается сделанным в самом чате.
+    notify_cards=False — карточки закрывает вызывающий (кнопки карточек модерации).
+    """
     trigger = await get_trigger_by_id(session, trigger_id)
     if not trigger or trigger.is_deleted:
         return False
@@ -842,6 +871,14 @@ async def delete_trigger_by_id(session: AsyncSession, trigger_id: int) -> bool:
     await session.commit()
 
     await invalidate_triggers_cache(chat_id)
+
+    if notify_cards:
+        action = "deleted" if actor else "deleted_in_chat"
+        await publish_card_update(
+            ModerationCardUpdate(
+                action=action, trigger_id=trigger_id, chat_id=chat_id, actor=actor, via_admin=via_admin
+            )
+        )
 
     return True
 
@@ -859,6 +896,8 @@ async def delete_all_triggers_by_chat(session: AsyncSession, chat_id: int) -> in
     await session.commit()
 
     await invalidate_triggers_cache(chat_id)
+    if deleted_count:
+        await publish_card_update(ModerationCardUpdate(action="deleted_in_chat", chat_id=chat_id))
 
     return deleted_count
 

@@ -10,6 +10,8 @@ from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
 from app.db.models.trigger import Trigger
 from app.db.models.user_chat import UserChat
+from app.schemas.moderation import ModerationCardUpdate
+from app.services.moderation_card_service import publish_card_update
 
 logger = logging.getLogger(__name__)
 
@@ -112,14 +114,19 @@ async def get_chat_with_ban_status(session: AsyncSession, chat_id: int) -> tuple
     return result.first() or (None, None)
 
 
-async def ban_chat(session: AsyncSession, chat_id: int, reason: str) -> BannedChat:
-    """Банит чат."""
+async def ban_chat(
+    session: AsyncSession, chat_id: int, reason: str, *, actor: str | None = None, via_admin: bool = False
+) -> BannedChat:
+    """Банит чат и закрывает открытые карточки модерации чата."""
     banned_chat = await session.get(BannedChat, chat_id)
     if not banned_chat:
         banned_chat = BannedChat(chat_id=chat_id, reason=reason)
         session.add(banned_chat)
         await session.commit()
         await session.refresh(banned_chat)
+    await publish_card_update(
+        ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor=actor, via_admin=via_admin)
+    )
     return banned_chat
 
 

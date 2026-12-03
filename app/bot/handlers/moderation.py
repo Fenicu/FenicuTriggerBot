@@ -542,7 +542,7 @@ async def delete_trigger(callback: CallbackQuery, session: AsyncSession) -> None
         details={"deleted_by": user_name},
         actor_id=callback.from_user.id,
     )
-    await delete_trigger_by_id(session, trigger.id)
+    await delete_trigger_by_id(session, trigger.id, notify_cards=False)
 
     await callback.answer("Trigger deleted")
     status_html = f"💀 Deleted by <b>{html.escape(user_name)}</b>"
@@ -607,7 +607,7 @@ async def ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
             details={"banned_by": user_name, "chat_id": chat_id},
             actor_id=callback.from_user.id,
         )
-        await delete_trigger_by_id(session, trigger.id)
+        await delete_trigger_by_id(session, trigger.id, notify_cards=False)
 
     await session.commit()
 
@@ -688,7 +688,7 @@ async def watch_clear_chat(callback: CallbackQuery, session: AsyncSession) -> No
         return
     user_name = callback.from_user.username or callback.from_user.full_name
 
-    if not await clear_watch(session, chat_id, actor_id=callback.from_user.id):
+    if not await clear_watch(session, chat_id, actor_id=callback.from_user.id, notify_cards=False):
         await callback.answer(i18n.chat.watch.already.handled(), show_alert=True)
         return
 

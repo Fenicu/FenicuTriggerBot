@@ -36,6 +36,15 @@ def bots(monkeypatch):
 
 
 @pytest.fixture
+def service_broker():
+    """Сервисы, вызванные из кнопок, своих событий не публикуют."""
+    broker = MagicMock()
+    broker.publish = AsyncMock()
+    with patch.object(moderation_card_service, "broker", broker):
+        yield broker
+
+
+@pytest.fixture
 async def published():
     """Публикации события; на момент публикации своя карточка уже должна быть закрыта."""
     calls: list[tuple[ModerationCardUpdate, bool]] = []
@@ -96,7 +105,7 @@ async def test_mark_safe_closes_pressed_card_and_notifies_duplicates(db_session,
     ]
 
 
-async def test_delete_closes_pressed_card_and_notifies_duplicates(db_session, setup, published):
+async def test_delete_closes_pressed_card_and_notifies_duplicates(db_session, setup, published, service_broker):
     chat_id, trigger_id = setup
 
     await _delete_trigger(_callback(f"mod_del:{trigger_id}"), db_session)
@@ -105,15 +114,17 @@ async def test_delete_closes_pressed_card_and_notifies_duplicates(db_session, se
     assert published == [
         (ModerationCardUpdate(action="deleted", trigger_id=trigger_id, chat_id=chat_id, actor="testmod"), False)
     ]
+    service_broker.publish.assert_not_awaited()
 
 
-async def test_ban_from_trigger_card_closes_other_cards_of_chat(db_session, setup, published):
+async def test_ban_from_trigger_card_closes_other_cards_of_chat(db_session, setup, published, service_broker):
     chat_id, trigger_id = setup
 
     await _ban_chat(_callback(f"mod_ban:{chat_id}:{trigger_id}"), db_session)
 
     assert (await _card(db_session, PRESSED)).is_open is False
     assert published == [(ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor="testmod"), False)]
+    service_broker.publish.assert_not_awaited()
 
 
 async def test_ban_from_watch_card(db_session, setup, published):
@@ -125,13 +136,14 @@ async def test_ban_from_watch_card(db_session, setup, published):
     assert published == [(ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor="testmod"), False)]
 
 
-async def test_clear_from_watch_card(db_session, setup, published):
+async def test_clear_from_watch_card(db_session, setup, published, service_broker):
     chat_id, _ = setup
 
     await _watch_clear_chat(_callback(f"cw_clear:{chat_id}"), db_session)
 
     assert (await _card(db_session, PRESSED)).is_open is False
     assert published == [(ModerationCardUpdate(action="watch_cleared", chat_id=chat_id, actor="testmod"), False)]
+    service_broker.publish.assert_not_awaited()
 
 
 async def test_already_handled_keeps_card_open_and_publishes_nothing(db_session, setup, published):

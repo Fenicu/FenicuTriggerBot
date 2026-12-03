@@ -40,6 +40,7 @@ from app.services.chat_service import (
     update_chat_settings_specific,
 )
 from app.services.chat_watch_service import clear_watch, watch_chat, watch_chats_of_offenders
+from app.services.moderation_card_service import actor_name
 from app.services.trigger_service import (
     get_trigger_by_id,
     get_triggers_count,
@@ -369,7 +370,7 @@ async def ban_chat_endpoint(
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
 
-    banned_chat = await ban_chat(session, chat_id, request.reason)
+    banned_chat = await ban_chat(session, chat_id, request.reason, actor=actor_name(admin), via_admin=True)
     await valkey.delete(f"banned_chat:{chat_id}")
 
     with contextlib.suppress(Exception):
@@ -430,7 +431,7 @@ async def unwatch_chat_endpoint(
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
 
-    await clear_watch(session, chat_id, actor_id=admin.id)
+    await clear_watch(session, chat_id, actor_id=admin.id, actor=actor_name(admin), via_admin=True)
 
     session.expire_all()
     chat, banned_chat = await get_chat_with_ban_status(session, chat_id)

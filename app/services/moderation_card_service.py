@@ -11,6 +11,7 @@ from app.core.broker import broker
 from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.db.models.moderation_card import ModerationCard, ModerationCardKind
+from app.db.models.user import User
 from app.schemas.moderation import CHAT_CARD_ACTIONS, ModerationCardUpdate
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,12 @@ CARD_UPDATES_QUEUE = "q.moderation.card_updates"
 
 # Своя сессия: учёт карточки не зависит от транзакции вызывающего кода
 _session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+
+def actor_name(user: User) -> str:
+    """Подпись модератора в строке статуса: как у кнопок — username, иначе имя."""
+    full_name = " ".join(part for part in (user.first_name, user.last_name) if part)
+    return user.username or full_name or f"id {user.id}"
 
 
 async def record_card(

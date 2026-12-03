@@ -29,9 +29,10 @@ from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
+from app.schemas.moderation import ModerationCardUpdate
 from app.services.chat_trust_service import revoke_auto_trust
 from app.services.deeplink_service import build_chat_deeplink
-from app.services.moderation_card_service import record_card
+from app.services.moderation_card_service import publish_card_update, record_card
 
 logger = logging.getLogger(__name__)
 
@@ -229,8 +230,19 @@ async def watch_chat(session: AsyncSession, chat_id: int, reason: str, *, actor_
     return True
 
 
-async def clear_watch(session: AsyncSession, chat_id: int, *, actor_id: int | None = None) -> bool:
-    """Снять наблюдение: чат помечается CLEARED. True — состояние изменилось."""
+async def clear_watch(
+    session: AsyncSession,
+    chat_id: int,
+    *,
+    actor_id: int | None = None,
+    actor: str | None = None,
+    via_admin: bool = False,
+    notify_cards: bool = True,
+) -> bool:
+    """Снять наблюдение: чат помечается CLEARED. True — состояние изменилось.
+
+    Открытые карточки чата закрываются; notify_cards=False — их закрывает вызывающий.
+    """
     previous = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
     stmt = (
         update(Chat)
@@ -246,6 +258,10 @@ async def clear_watch(session: AsyncSession, chat_id: int, *, actor_id: int | No
         await _record_audit(session, chat_id, actor_id, previous, ChatWatchStatus.CLEARED, None)
     await session.commit()
     logger.info("chat %s watch cleared by %s", chat_id, actor_id)
+    if notify_cards:
+        await publish_card_update(
+            ModerationCardUpdate(action="watch_cleared", chat_id=chat_id, actor=actor, via_admin=via_admin)
+        )
     return True
 
 

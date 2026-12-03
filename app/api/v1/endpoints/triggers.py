@@ -24,6 +24,7 @@ from app.schemas.trigger import (
     TriggerUpdate,
     UserTriggerChatsResponse,
 )
+from app.services.moderation_card_service import actor_name
 from app.services.moderation_history_service import (
     SSE_CHANNEL_PREFIX,
     get_current_step,
@@ -177,7 +178,7 @@ async def update_trigger_endpoint(
 
     # Переотправить на модерацию, если контент изменился и нет доверенного статуса
     if "content" in data and not _skip_moderation(admin, chat):
-        trigger = await requeue_trigger(session, trigger_id)
+        trigger = await requeue_trigger(session, trigger_id, actor=actor_name(admin), via_admin=True)
 
     trigger.preview_url = generate_preview_url(trigger.id)
     trigger.chat_title = chat.title if chat else None
@@ -273,7 +274,7 @@ async def approve_trigger_endpoint(
     admin: Annotated[User, Depends(get_current_admin)],
 ) -> TriggerRead:
     """Одобрить триггер."""
-    trigger = await approve_trigger(session, trigger_id, admin.id)
+    trigger = await approve_trigger(session, trigger_id, admin.id, actor=actor_name(admin), via_admin=True)
     if not trigger:
         raise HTTPException(status_code=404, detail="Trigger not found")
     chat = await session.get(Chat, trigger.chat_id)
@@ -289,7 +290,7 @@ async def requeue_trigger_endpoint(
     admin: Annotated[User, Depends(get_current_admin)],
 ) -> TriggerRead:
     """Отправить триггер на перепроверку."""
-    trigger = await requeue_trigger(session, trigger_id)
+    trigger = await requeue_trigger(session, trigger_id, actor=actor_name(admin), via_admin=True)
     if not trigger:
         raise HTTPException(status_code=404, detail="Trigger not found")
     chat = await session.get(Chat, trigger.chat_id)
@@ -305,7 +306,7 @@ async def delete_trigger(
     admin: Annotated[User, Depends(get_current_admin)],
 ) -> dict[str, str]:
     """Удалить триггер."""
-    success = await delete_trigger_by_id(session, trigger_id)
+    success = await delete_trigger_by_id(session, trigger_id, actor=actor_name(admin), via_admin=True)
     if not success:
         raise HTTPException(status_code=404, detail="Trigger not found")
 
