@@ -43,6 +43,8 @@ from app.services.deeplink_service import build_chat_deeplink
 from app.services.moderation_card_service import (
     CARD_UPDATES_QUEUE,
     claim_open_cards,
+    close_card,
+    publish_card_update,
     record_card,
     render_card_status,
     reopen_card,
@@ -434,6 +436,15 @@ async def handle_card_update(card_update: ModerationCardUpdate) -> None:
             await reopen_card(card.id)
 
 
+async def _settle_pressed_card(callback: CallbackQuery, status_html: str, card_update: ModerationCardUpdate) -> None:
+    """Закрыть в учёте карточку с нажатой кнопкой, затем закрыть остальные карточки решения.
+
+    Своя карточка закрывается до публикации, чтобы подписчик её не правил повторно.
+    """
+    await close_card(callback.message.chat.id, callback.message.message_id, status_html)
+    await publish_card_update(card_update)
+
+
 @router.callback_query(F.data.startswith("mod_safe:"))
 async def mark_safe(callback: CallbackQuery, session: AsyncSession) -> None:
     try:
@@ -489,9 +500,13 @@ async def mark_safe(callback: CallbackQuery, session: AsyncSession) -> None:
         await session.commit()
 
     await callback.answer("Marked as safe")
-    await update_moderation_message(
-        callback.message, f"✅ Marked SAFE by <b>{html.escape(user_name)}</b>", trigger.content
+    status_html = f"✅ Marked SAFE by <b>{html.escape(user_name)}</b>"
+    await _settle_pressed_card(
+        callback,
+        status_html,
+        ModerationCardUpdate(action="approved", trigger_id=trigger_id, chat_id=trigger.chat_id, actor=user_name),
     )
+    await update_moderation_message(callback.message, status_html, trigger.content)
 
 
 @router.callback_query(F.data.startswith("mod_del:"))
@@ -530,7 +545,13 @@ async def delete_trigger(callback: CallbackQuery, session: AsyncSession) -> None
     await delete_trigger_by_id(session, trigger.id)
 
     await callback.answer("Trigger deleted")
-    await update_moderation_message(callback.message, f"💀 Deleted by <b>{html.escape(user_name)}</b>", trigger.content)
+    status_html = f"💀 Deleted by <b>{html.escape(user_name)}</b>"
+    await _settle_pressed_card(
+        callback,
+        status_html,
+        ModerationCardUpdate(action="deleted", trigger_id=trigger_id, chat_id=chat_id, actor=user_name),
+    )
+    await update_moderation_message(callback.message, status_html, trigger.content)
 
     text = i18n.moderation.declined(
         trigger_key=html.escape(key_phrase),
@@ -593,11 +614,11 @@ async def ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
     await _after_chat_banned(session, chat_id)
 
     await callback.answer("Chat banned")
-    await update_moderation_message(
-        callback.message,
-        f"☢️ Chat BANNED by <b>{html.escape(user_name)}</b>",
-        trigger.content if trigger else None,
+    status_html = f"☢️ Chat BANNED by <b>{html.escape(user_name)}</b>"
+    await _settle_pressed_card(
+        callback, status_html, ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor=user_name)
     )
+    await update_moderation_message(callback.message, status_html, trigger.content if trigger else None)
 
 
 async def _after_chat_banned(session: AsyncSession, chat_id: int) -> None:
@@ -650,7 +671,11 @@ async def watch_ban_chat(callback: CallbackQuery, session: AsyncSession) -> None
     await _after_chat_banned(session, chat_id)
 
     await callback.answer(i18n.chat.watch.ban.done())
-    await update_moderation_message(callback.message, i18n.chat.watch.banned(user=html.escape(user_name)))
+    status_html = i18n.chat.watch.banned(user=html.escape(user_name))
+    await _settle_pressed_card(
+        callback, status_html, ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor=user_name)
+    )
+    await update_moderation_message(callback.message, status_html)
 
 
 @router.callback_query(F.data.startswith("cw_clear:"))
@@ -668,4 +693,8 @@ async def watch_clear_chat(callback: CallbackQuery, session: AsyncSession) -> No
         return
 
     await callback.answer(i18n.chat.watch.clear.done())
-    await update_moderation_message(callback.message, i18n.chat.watch.cleared(user=html.escape(user_name)))
+    status_html = i18n.chat.watch.cleared(user=html.escape(user_name))
+    await _settle_pressed_card(
+        callback, status_html, ModerationCardUpdate(action="watch_cleared", chat_id=chat_id, actor=user_name)
+    )
+    await update_moderation_message(callback.message, status_html)

@@ -42,6 +42,15 @@ def _mock_broker_for_services():
 
 
 @pytest.fixture(autouse=True)
+def mock_card_broker():
+    """Отдельный мок для событий карточек: не смешивается с публикациями задач модерации."""
+    mock = AsyncMock()
+    mock.publish = AsyncMock()
+    with patch("app.services.moderation_card_service.broker", mock):
+        yield mock
+
+
+@pytest.fixture(autouse=True)
 def _mock_storage_for_services():
     """Auto-mock the S3 storage."""
     mock = AsyncMock()

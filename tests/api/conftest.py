@@ -21,6 +21,7 @@ def _mock_externals():
         patch("app.services.gban_service.valkey") as mock_gban_valkey,
         patch("app.core.broker.broker") as mock_b,
         patch("app.services.trigger_service.broker") as mock_sb,
+        patch("app.services.moderation_card_service.broker") as mock_card_b,
         patch("app.core.storage.storage") as mock_s,
         patch("app.services.trigger_service.storage") as mock_ss,
         patch("app.bot.instance.bot") as mock_bot,
@@ -38,7 +39,7 @@ def _mock_externals():
             m.delete = AsyncMock()
             m.exists = AsyncMock(return_value=0)
             m.publish = AsyncMock()
-        for m in (mock_b, mock_sb):
+        for m in (mock_b, mock_sb, mock_card_b):
             m.publish = AsyncMock()
         # gban_service имеет свою собственную привязку `from app.core.valkey import valkey`
         # (см. tests/integration/conftest.py) -- патчить только app.core.valkey.valkey

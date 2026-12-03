@@ -10,7 +10,9 @@ def _mock_externals():
         patch("app.core.valkey.valkey") as mock_v,
         patch("app.core.broker.broker") as mock_b,
         patch("app.core.storage.storage") as mock_s,
+        patch("app.services.moderation_card_service.broker") as mock_card_b,
     ):
+        mock_card_b.publish = AsyncMock()
         mock_v.get = AsyncMock(return_value=None)
         mock_v.set = AsyncMock()
         mock_v.delete = AsyncMock()
@@ -69,6 +71,7 @@ def _make_callback(
     callback.message.edit_text = AsyncMock()
     callback.message.chat = MagicMock()
     callback.message.chat.id = chat_id
+    callback.message.message_id = 1
     callback.message.text = ""
     callback.message.reply_markup = None
 
