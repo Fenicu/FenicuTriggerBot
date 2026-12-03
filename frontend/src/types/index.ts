@@ -52,6 +52,10 @@ export interface Chat {
   created_at: string;
   is_banned: boolean;
   ban_reason?: string;
+  /** null — не под наблюдением, 'cleared' — модератор снял наблюдение. */
+  watch_status?: 'watched' | 'cleared' | null;
+  watch_reason?: string;
+  watched_at?: string | null;
   triggers_count: number;
   users_count: number;
 }

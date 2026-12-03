@@ -11,6 +11,8 @@ export interface ChatsFiltersState {
   filterActive: boolean | null;
   trustFilter: TrustFilter;
   filterBanned: boolean | null;
+  /** Только чаты под наблюдением (true) или без фильтра (null). */
+  filterWatched: boolean | null;
   filterType: string | null;
 }
 
@@ -21,6 +23,7 @@ export const DEFAULT_CHATS_FILTERS: ChatsFiltersState = {
   filterActive: null,
   trustFilter: 'all',
   filterBanned: null,
+  filterWatched: null,
   filterType: null,
 };
 
@@ -72,6 +75,7 @@ export function parseStoredChatsFilters(raw: unknown): ChatsFiltersState {
     filterActive: obj.filterActive === true ? true : obj.filterActive === false ? false : null,
     trustFilter: parseTrustFilter('trustFilter' in obj ? obj.trustFilter : obj.filterTrusted),
     filterBanned: obj.filterBanned === true ? true : null,
+    filterWatched: obj.filterWatched === true ? true : null,
     filterType: typeof obj.filterType === 'string' ? obj.filterType : null,
   };
 }
@@ -85,6 +89,7 @@ export function chatsFiltersSignature(filters: ChatsFiltersState): string {
     filters.filterActive,
     filters.trustFilter,
     filters.filterBanned,
+    filters.filterWatched,
     filters.filterType,
   ]);
 }
@@ -105,6 +110,7 @@ export function chatsListSignature(query: string, filters: ChatsFiltersState): s
     filters.filterActive,
     filters.trustFilter,
     filters.filterBanned,
+    filters.filterWatched,
     filters.filterType,
   ]);
 }

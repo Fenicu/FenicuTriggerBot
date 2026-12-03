@@ -34,7 +34,8 @@ const UsersPage: React.FC = () => {
       sortOrder: 'desc',
       filterPremium: null,
       filterTrusted: null,
-      filterModerator: null
+      filterModerator: null,
+      filterSuspicious: null
     };
   };
 
@@ -46,6 +47,8 @@ const UsersPage: React.FC = () => {
   const [filterPremium, setFilterPremium] = useState<boolean | null>(initialState.filterPremium);
   const [filterTrusted, setFilterTrusted] = useState<boolean | null>(initialState.filterTrusted);
   const [filterModerator, setFilterModerator] = useState<boolean | null>(initialState.filterModerator);
+  // Старая сессия без этого поля: undefined -> null
+  const [filterSuspicious, setFilterSuspicious] = useState<boolean | null>(initialState.filterSuspicious === true ? true : null);
 
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -56,10 +59,11 @@ const UsersPage: React.FC = () => {
       sortOrder,
       filterPremium,
       filterTrusted,
-      filterModerator
+      filterModerator,
+      filterSuspicious
     };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }, [sortBy, sortOrder, filterPremium, filterTrusted, filterModerator]);
+  }, [sortBy, sortOrder, filterPremium, filterTrusted, filterModerator, filterSuspicious]);
 
   const resetFilters = () => {
     setSortBy('updated_at');
@@ -67,6 +71,7 @@ const UsersPage: React.FC = () => {
     setFilterPremium(null);
     setFilterTrusted(null);
     setFilterModerator(null);
+    setFilterSuspicious(null);
     sessionStorage.removeItem(STORAGE_KEY);
   };
 
@@ -89,6 +94,7 @@ const UsersPage: React.FC = () => {
       if (filterPremium !== null) params.is_premium = filterPremium;
       if (filterTrusted !== null) params.is_trusted = filterTrusted;
       if (filterModerator !== null) params.is_bot_moderator = filterModerator;
+      if (filterSuspicious !== null) params.suspicious_name = filterSuspicious;
 
       const res = await usersApi.getAll(params);
 
@@ -110,7 +116,7 @@ const UsersPage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [page, query, sortBy, sortOrder, filterPremium, filterTrusted, filterModerator, loading]);
+  }, [page, query, sortBy, sortOrder, filterPremium, filterTrusted, filterModerator, filterSuspicious, loading]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -118,7 +124,7 @@ const UsersPage: React.FC = () => {
     }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, sortBy, sortOrder, filterPremium, filterTrusted, filterModerator]);
+  }, [query, sortBy, sortOrder, filterPremium, filterTrusted, filterModerator, filterSuspicious]);
 
   const UserBadges = ({ user }: { user: User }) => (
     <div className="flex gap-1 flex-wrap">
@@ -145,10 +151,11 @@ const UsersPage: React.FC = () => {
         sortOrder={sortOrder}
         onSortOrderChange={(v) => setSortOrder(v)}
       >
-        <FilterChip active={filterPremium === null && filterTrusted === null && filterModerator === null} onClick={resetFilters}>Все</FilterChip>
+        <FilterChip active={filterPremium === null && filterTrusted === null && filterModerator === null && filterSuspicious === null} onClick={resetFilters}>Все</FilterChip>
         <FilterChip active={filterPremium === true} onClick={() => setFilterPremium(filterPremium === true ? null : true)}>Premium</FilterChip>
         <FilterChip active={filterModerator === true} onClick={() => setFilterModerator(filterModerator === true ? null : true)}>Модератор</FilterChip>
         <FilterChip active={filterTrusted === true} onClick={() => setFilterTrusted(filterTrusted === true ? null : true)}>Доверенные</FilterChip>
+        <FilterChip active={filterSuspicious === true} onClick={() => setFilterSuspicious(filterSuspicious === true ? null : true)}>Подозрительное имя</FilterChip>
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value)}

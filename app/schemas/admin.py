@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -62,6 +62,9 @@ class ChatResponse(BaseModel):
     created_at: datetime
     is_banned: bool = False
     ban_reason: str | None = None
+    watch_status: str | None = None
+    watch_reason: str | None = None
+    watched_at: datetime | None = None
     triggers_count: int = 0
     users_count: int = 0
 
@@ -75,6 +78,10 @@ class UpdateUserRoleRequest(BaseModel):
 
 class BanChatRequest(BaseModel):
     reason: str
+
+
+class WatchChatRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 class SendMessageRequest(BaseModel):

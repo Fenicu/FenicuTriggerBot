@@ -1,6 +1,6 @@
 import logging
 
-from sqlalchemy import ColumnElement, String, and_, case, cast, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, String, and_, case, cast, delete, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, joinedload
@@ -13,6 +13,7 @@ from app.db.models.trust_history import ChatTrustHistory
 from app.db.models.user import User
 from app.db.models.user_chat import UserChat
 from app.db.models.warn import Warn
+from app.services.chat_watch_service import suspicious_name_clause
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ async def get_users(
     is_premium: bool | None = None,
     is_trusted: bool | None = None,
     is_bot_moderator: bool | None = None,
+    suspicious_name: bool | None = None,
 ) -> tuple[list[User], int]:
     """Получает список пользователей с пагинацией и поиском."""
     stmt = select(User)
@@ -130,6 +132,10 @@ async def get_users(
 
     if is_bot_moderator is not None:
         stmt = stmt.where(_flag_filter(User.is_bot_moderator, is_bot_moderator, admin_ids))
+
+    if suspicious_name is not None:
+        clause = suspicious_name_clause()
+        stmt = stmt.where(clause if suspicious_name else not_(clause))
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = await session.scalar(count_stmt) or 0

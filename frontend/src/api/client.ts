@@ -288,6 +288,7 @@ export interface GetUsersParams {
   is_premium?: boolean;
   is_trusted?: boolean;
   is_bot_moderator?: boolean;
+  suspicious_name?: boolean;
 }
 
 export const usersApi = {
@@ -328,6 +329,7 @@ export interface GetChatsParams {
   is_active?: boolean;
   is_trusted?: boolean;
   is_banned?: boolean;
+  is_watched?: boolean;
   chat_type?: string;
 }
 
@@ -364,6 +366,16 @@ export const chatsApi = {
 
   unban: async (id: number) => {
     const response = await apiClient.post<{ status: string }>(`/chats/${id}/unban`);
+    return response.data;
+  },
+
+  watch: async (id: number, reason?: string) => {
+    const response = await apiClient.post<Chat>(`/chats/${id}/watch`, reason ? { reason } : {});
+    return response.data;
+  },
+
+  unwatch: async (id: number) => {
+    const response = await apiClient.post<Chat>(`/chats/${id}/unwatch`);
     return response.data;
   },
 

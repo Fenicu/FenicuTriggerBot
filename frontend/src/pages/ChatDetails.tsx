@@ -140,6 +140,45 @@ const ChatDetails: React.FC = () => {
     }
   };
 
+  const watchChat = async () => {
+    if (!id) return;
+
+    const reason = await prompt({
+      title: 'Наблюдение за чатом',
+      message: 'Новые триггеры чата будут уходить модераторам даже при чистом вердикте модели. Укажите причину.',
+      placeholder: 'Причина…',
+      confirmText: 'Поставить',
+    });
+    if (!reason) return;
+
+    try {
+      setChat(await chatsApi.watch(parseInt(id), reason));
+      toast.success('Чат под наблюдением');
+    } catch {
+      // Error handled by interceptor
+    }
+  };
+
+  const unwatchChat = async () => {
+    if (!id) return;
+
+    const confirmed = await confirm({
+      title: 'Снять наблюдение',
+      message: 'Автоматически чат больше не попадёт под наблюдение. Продолжить?',
+      confirmText: 'Снять',
+      cancelText: 'Отмена',
+      variant: 'warning',
+    });
+    if (!confirmed) return;
+
+    try {
+      setChat(await chatsApi.unwatch(parseInt(id)));
+      toast.success('Наблюдение снято');
+    } catch {
+      // Error handled by interceptor
+    }
+  };
+
   const leaveChat = async () => {
     if (!id) return;
 
@@ -175,6 +214,8 @@ const ChatDetails: React.FC = () => {
   if (loading) return <div className="p-4">Загрузка…</div>;
   if (!chat) return <div className="p-4">Чат не найден</div>;
 
+  const isWatched = chat.watch_status === 'watched';
+
   return (
     <div className="p-4 max-w-7xl mx-auto">
       <Breadcrumbs />
@@ -201,6 +242,7 @@ const ChatDetails: React.FC = () => {
             ID: {chat.id}
           </span>
           {chat.is_trusted && <Badge variant="green">Доверенный</Badge>}
+          {isWatched && <Badge variant="orange">Под наблюдением</Badge>}
           {!chat.is_active && (
             <Badge variant="gray" title={BOT_REMOVED_TOOLTIP}>{BOT_REMOVED_LABEL}</Badge>
           )}
@@ -219,6 +261,12 @@ const ChatDetails: React.FC = () => {
         {chat.is_banned && (
           <div className="mt-3 text-danger bg-danger-soft p-2 rounded-lg">
             <strong>Забанен:</strong> {chat.ban_reason}
+          </div>
+        )}
+        {isWatched && (
+          <div className="mt-3 text-warning bg-warning-soft p-2 rounded-lg">
+            <strong>Под наблюдением:</strong> {chat.watch_reason || 'причина не указана'}
+            {chat.watched_at && <div className="text-xs mt-1">с {formatDateTime(chat.watched_at)}</div>}
           </div>
         )}
         {!chat.is_active && (
@@ -246,6 +294,7 @@ const ChatDetails: React.FC = () => {
               } />
             )}
             <InfoRow label="Создан" value={formatDateTime(chat.created_at)} />
+            {chat.watch_status === 'cleared' && <InfoRow label="Наблюдение" value="Снято модератором" />}
           </Card>
 
           <ChatSettingsForm chatId={parseInt(id!)} isBotAdmin />
@@ -274,6 +323,12 @@ const ChatDetails: React.FC = () => {
                   Снять бан
                 </button>
               )}
+              <button
+                onClick={isWatched ? unwatchChat : watchChat}
+                className="flex-1 min-w-[130px] bg-elevated text-warning p-3 rounded-lg font-bold border-none cursor-pointer"
+              >
+                {isWatched ? 'Снять наблюдение' : 'Поставить на наблюдение'}
+              </button>
               <button
                 onClick={leaveChat}
                 className="flex-1 bg-elevated text-danger p-3 rounded-lg font-bold border-none cursor-pointer"

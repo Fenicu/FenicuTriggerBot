@@ -54,6 +54,7 @@ describe('parseStoredChatsFilters', () => {
       filterActive: false,
       trustFilter: 'untrusted',
       filterBanned: true,
+      filterWatched: true,
       filterType: 'group',
     };
     expect(parseStoredChatsFilters(stored)).toEqual<ChatsFiltersState>({
@@ -63,6 +64,7 @@ describe('parseStoredChatsFilters', () => {
       filterActive: false,
       trustFilter: 'untrusted',
       filterBanned: true,
+      filterWatched: true,
       filterType: 'group',
     });
   });
@@ -88,6 +90,11 @@ describe('parseStoredChatsFilters', () => {
   it('новое поле trustFilter имеет приоритет над старым filterTrusted, если оба есть', () => {
     const mixed = { trustFilter: 'trusted', filterTrusted: false };
     expect(parseStoredChatsFilters(mixed).trustFilter).toBe('trusted');
+  });
+
+  it('сессия без filterWatched (до фичи наблюдения) читается как без фильтра', () => {
+    expect(parseStoredChatsFilters({ filterBanned: true }).filterWatched).toBeNull();
+    expect(parseStoredChatsFilters({ filterWatched: 'yes' }).filterWatched).toBeNull();
   });
 
   it('подставляет дефолты для отсутствующих полей', () => {
@@ -122,6 +129,18 @@ describe('chatsFiltersSignature', () => {
     const a: ChatsFiltersState = { ...DEFAULT_CHATS_FILTERS, trustFilter: 'trusted' };
     const b: ChatsFiltersState = { ...DEFAULT_CHATS_FILTERS, trustFilter: 'untrusted' };
     expect(chatsFiltersSignature(a)).not.toBe(chatsFiltersSignature(b));
+  });
+});
+
+describe('watched filter', () => {
+  it('фильтр "под наблюдением" меняет обе подписи', () => {
+    const watched: ChatsFiltersState = { ...DEFAULT_CHATS_FILTERS, filterWatched: true };
+    expect(chatsFiltersSignature(watched)).not.toBe(chatsFiltersSignature(DEFAULT_CHATS_FILTERS));
+    expect(chatsListSignature('', watched)).not.toBe(chatsListSignature('', DEFAULT_CHATS_FILTERS));
+  });
+
+  it('по умолчанию фильтр выключен', () => {
+    expect(DEFAULT_CHATS_FILTERS.filterWatched).toBeNull();
   });
 });
 

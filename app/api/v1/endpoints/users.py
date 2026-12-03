@@ -41,6 +41,7 @@ async def list_users(
     is_premium: bool | None = None,
     is_trusted: bool | None = None,
     is_bot_moderator: bool | None = None,
+    suspicious_name: bool | None = None,
 ) -> PaginatedResponse[UserResponse]:
     """Список пользователей."""
     users, total = await get_users(
@@ -53,6 +54,7 @@ async def list_users(
         is_premium,
         is_trusted,
         is_bot_moderator,
+        suspicious_name,
     )
 
     gban_map = await GbanService.are_banned([user.id for user in users])

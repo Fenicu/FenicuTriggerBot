@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.storage import storage
 from app.core.valkey import valkey
+from app.db.models.chat import BannedChat, Chat
 from app.db.models.user import User
 from app.schemas.admin import (
     BanChatRequest,
@@ -24,6 +25,7 @@ from app.schemas.admin import (
     SendMessageRequest,
     TriggerResponse,
     UpdateChatSettingsRequest,
+    WatchChatRequest,
 )
 from app.schemas.chat_settings import AuditLogEntry, ChatFullSettingsResponse, UpdateChatFullSettingsRequest
 from app.services.audit_service import check_section_access, get_audit_log, record_settings_changes
@@ -37,7 +39,7 @@ from app.services.chat_service import (
     update_chat_settings,
     update_chat_settings_specific,
 )
-from app.services.chat_watch_service import watch_chats_of_offenders
+from app.services.chat_watch_service import clear_watch, watch_chat, watch_chats_of_offenders
 from app.services.trigger_service import (
     get_trigger_by_id,
     get_triggers_count,
@@ -173,6 +175,7 @@ async def list_chats(
     is_trusted: bool | None = None,
     is_banned: bool | None = None,
     chat_type: str | None = None,
+    is_watched: bool | None = None,
 ) -> PaginatedResponse[ChatResponse]:
     """Список чатов."""
     results, total = await get_chats(
@@ -187,6 +190,7 @@ async def list_chats(
         is_trusted,
         is_banned,
         chat_type,
+        is_watched,
     )
     total_pages = (total + limit - 1) // limit
 
@@ -379,6 +383,59 @@ async def ban_chat_endpoint(
     item = ChatResponse.model_validate(chat)
     item.is_banned = True
     item.ban_reason = banned_chat.reason
+    return item
+
+
+def _chat_item(chat: Chat, banned_chat: BannedChat | None) -> ChatResponse:
+    item = ChatResponse.model_validate(chat)
+    if banned_chat:
+        item.is_banned = True
+        item.ban_reason = banned_chat.reason
+    return item
+
+
+@router.post("/{chat_id}/watch", response_model=ChatResponse)
+async def watch_chat_endpoint(
+    chat_id: int,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    admin: Annotated[User, Depends(get_current_admin)],
+    request: WatchChatRequest | None = None,
+) -> ChatResponse:
+    """Поставить чат на наблюдение вручную."""
+    chat, _ = await get_chat_with_ban_status(session, chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    reason = (request.reason or "").strip() if request else ""
+    if not reason:
+        admin_name = f"@{admin.username}" if admin.username else f"id {admin.id}"
+        reason = f"поставлен на наблюдение вручную ({admin_name})"
+    await watch_chat(session, chat_id, reason, actor_id=admin.id)
+
+    session.expire_all()
+    chat, banned_chat = await get_chat_with_ban_status(session, chat_id)
+    item = _chat_item(chat, banned_chat)
+    item.triggers_count = await get_triggers_count(session, chat_id)
+    return item
+
+
+@router.post("/{chat_id}/unwatch", response_model=ChatResponse)
+async def unwatch_chat_endpoint(
+    chat_id: int,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    admin: Annotated[User, Depends(get_current_admin)],
+) -> ChatResponse:
+    """Снять наблюдение: автоматически чат больше не ставится."""
+    chat, _ = await get_chat_with_ban_status(session, chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    await clear_watch(session, chat_id, actor_id=admin.id)
+
+    session.expire_all()
+    chat, banned_chat = await get_chat_with_ban_status(session, chat_id)
+    item = _chat_item(chat, banned_chat)
+    item.triggers_count = await get_triggers_count(session, chat_id)
     return item
 
 

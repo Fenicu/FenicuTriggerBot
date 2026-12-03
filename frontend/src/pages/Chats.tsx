@@ -74,6 +74,7 @@ const ChatsPage: React.FC = () => {
   const [filterActive, setFilterActive] = useState<boolean | null>(restore.filters.filterActive);
   const [trustFilter, setTrustFilter] = useState<TrustFilter>(restore.filters.trustFilter);
   const [filterBanned, setFilterBanned] = useState<boolean | null>(restore.filters.filterBanned);
+  const [filterWatched, setFilterWatched] = useState<boolean | null>(restore.filters.filterWatched);
   const [filterType, setFilterType] = useState<string | null>(restore.filters.filterType);
 
   const [page, setPage] = useState(restore.snapshot?.page ?? 1);
@@ -99,10 +100,11 @@ const ChatsPage: React.FC = () => {
       filterActive,
       trustFilter,
       filterBanned,
+      filterWatched,
       filterType,
     };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }, [sortBy, sortOrder, includePrivate, filterActive, trustFilter, filterBanned, filterType]);
+  }, [sortBy, sortOrder, includePrivate, filterActive, trustFilter, filterBanned, filterWatched, filterType]);
 
   // Восстановление скролла ждёт, пока восстановленные из снэпшота items реально попадут в DOM.
   useLayoutEffect(() => {
@@ -120,13 +122,14 @@ const ChatsPage: React.FC = () => {
     setFilterActive(DEFAULT_CHATS_FILTERS.filterActive);
     setTrustFilter(DEFAULT_CHATS_FILTERS.trustFilter);
     setFilterBanned(DEFAULT_CHATS_FILTERS.filterBanned);
+    setFilterWatched(DEFAULT_CHATS_FILTERS.filterWatched);
     setFilterType(DEFAULT_CHATS_FILTERS.filterType);
     sessionStorage.removeItem(STORAGE_KEY);
     invalidateChatsListSnapshot();
   };
 
   const currentFilters = (): ChatsFiltersState => ({
-    sortBy, sortOrder, includePrivate, filterActive, trustFilter, filterBanned, filterType,
+    sortBy, sortOrder, includePrivate, filterActive, trustFilter, filterBanned, filterWatched, filterType,
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -144,6 +147,7 @@ const ChatsPage: React.FC = () => {
     const isTrustedParam = trustFilterToParam(trustFilter);
     if (isTrustedParam !== undefined) params.is_trusted = isTrustedParam;
     if (filterBanned !== null) params.is_banned = filterBanned;
+    if (filterWatched !== null) params.is_watched = filterWatched;
     if (filterType) params.chat_type = filterType;
     return params;
   };
@@ -272,7 +276,7 @@ const ChatsPage: React.FC = () => {
     }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, includePrivate, sortBy, sortOrder, filterActive, trustFilter, filterBanned, filterType]);
+  }, [query, includePrivate, sortBy, sortOrder, filterActive, trustFilter, filterBanned, filterWatched, filterType]);
 
   return (
     <div className="p-4 max-w-7xl mx-auto">
@@ -294,13 +298,14 @@ const ChatsPage: React.FC = () => {
         sortOrder={sortOrder}
         onSortOrderChange={(v) => setSortOrder(v)}
       >
-        <FilterChip active={!filterType && filterActive === null && trustFilter === 'all' && filterBanned === null && !includePrivate} onClick={resetFilters}>Все чаты</FilterChip>
+        <FilterChip active={!filterType && filterActive === null && trustFilter === 'all' && filterBanned === null && filterWatched === null && !includePrivate} onClick={resetFilters}>Все чаты</FilterChip>
         <FilterChip active={filterType === 'supergroup'} onClick={() => setFilterType(filterType === 'supergroup' ? null : 'supergroup')}>Супергруппа</FilterChip>
         <FilterChip active={filterType === 'group'} onClick={() => setFilterType(filterType === 'group' ? null : 'group')}>Группа</FilterChip>
         <FilterChip active={filterType === 'channel'} onClick={() => setFilterType(filterType === 'channel' ? null : 'channel')}>Канал</FilterChip>
         <FilterChip active={trustFilter === 'trusted'} onClick={() => setTrustFilter(trustFilter === 'trusted' ? 'all' : 'trusted')}>Доверенные</FilterChip>
         <FilterChip active={trustFilter === 'untrusted'} onClick={() => setTrustFilter(trustFilter === 'untrusted' ? 'all' : 'untrusted')}>Без доверия</FilterChip>
         <FilterChip active={filterBanned === true} onClick={() => setFilterBanned(filterBanned === true ? null : true)}>Забанен</FilterChip>
+        <FilterChip active={filterWatched === true} onClick={() => setFilterWatched(filterWatched === true ? null : true)}>Под наблюдением</FilterChip>
         <FilterChip active={filterActive === false} onClick={() => setFilterActive(filterActive === false ? null : false)}>{BOT_REMOVED_LABEL}</FilterChip>
         <FilterChip active={includePrivate} onClick={() => setIncludePrivate(!includePrivate)}>Личный</FilterChip>
         <select
@@ -371,6 +376,9 @@ const ChatsPage: React.FC = () => {
                                 <div className="flex gap-1 flex-wrap">
                                     {chat.is_trusted && <Badge variant="green">Доверенный</Badge>}
                                     {chat.is_banned && <Badge variant="red">Забанен</Badge>}
+                                    {chat.watch_status === 'watched' && (
+                                        <Badge variant="orange" title={chat.watch_reason}>Под наблюдением</Badge>
+                                    )}
                                     {!chat.is_active && (
                                         <Badge variant="gray" title={BOT_REMOVED_TOOLTIP}>{BOT_REMOVED_LABEL}</Badge>
                                     )}
@@ -429,6 +437,9 @@ const ChatsPage: React.FC = () => {
                 <div className="mt-1 flex gap-1 flex-wrap">
                     {chat.is_trusted && <Badge variant="green">Доверенный</Badge>}
                     {chat.is_banned && <Badge variant="red">Забанен</Badge>}
+                                    {chat.watch_status === 'watched' && (
+                                        <Badge variant="orange" title={chat.watch_reason}>Под наблюдением</Badge>
+                                    )}
                     {!chat.is_active && (
                         <Badge variant="gray" title={BOT_REMOVED_TOOLTIP}>{BOT_REMOVED_LABEL}</Badge>
                     )}

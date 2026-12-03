@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.valkey import valkey
-from app.db.models.chat import BannedChat, Chat
+from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
 from app.db.models.trigger import Trigger
 from app.db.models.user_chat import UserChat
 
@@ -29,6 +29,7 @@ async def get_chats(
     is_trusted: bool | None = None,
     is_banned: bool | None = None,
     chat_type: str | None = None,
+    is_watched: bool | None = None,
 ) -> tuple[list[tuple[Chat, BannedChat | None, int, int]], int]:
     """Получает список чатов с пагинацией и поиском."""
     triggers_count_subquery = (
@@ -73,6 +74,11 @@ async def get_chats(
 
     if chat_type:
         stmt = stmt.where(Chat.type == chat_type)
+
+    if is_watched is True:
+        stmt = stmt.where(Chat.watch_status == ChatWatchStatus.WATCHED)
+    elif is_watched is False:
+        stmt = stmt.where(Chat.watch_status.is_distinct_from(ChatWatchStatus.WATCHED))
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = await session.scalar(count_stmt) or 0
