@@ -26,7 +26,11 @@ def _mock_externals():
         patch("app.bot.instance.bot") as mock_bot,
         patch("app.api.v1.endpoints.chats.bot") as mock_chats_bot,
         patch("app.api.v1.endpoints.captcha.bot") as mock_captcha_bot,
+        patch("app.services.chat_watch_service.bot") as mock_watch_bot,
+        patch("app.services.chat_trust_service.bot") as mock_trust_bot,
     ):
+        mock_watch_bot.send_rich_message = AsyncMock()
+        mock_trust_bot.send_message = AsyncMock()
         # Propagate mock config to service-level bindings
         for m in (mock_v, mock_sv, mock_mhv, mock_captcha_valkey):
             m.get = AsyncMock(return_value=None)

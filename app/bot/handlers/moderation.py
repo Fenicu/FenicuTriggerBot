@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import html
 import logging
 from urllib.parse import urlparse
@@ -30,11 +31,13 @@ from app.core.broker import broker
 from app.core.config import settings
 from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
+from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.schemas.moderation import ModerationAlert
 from app.services.chat_trust_service import register_false_positive
+from app.services.chat_watch_service import clear_watch, watch_chats_of_offenders
 from app.services.deeplink_service import build_chat_deeplink
 from app.services.moderation_history_service import add_history_step
 from app.services.preview_service import generate_preview_url
@@ -488,10 +491,7 @@ async def ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
 
     await session.commit()
 
-    try:
-        await bot.leave_chat(chat_id)
-    except Exception as e:
-        logger.warning(f"Failed to leave chat {chat_id}: {e}")
+    await _after_chat_banned(session, chat_id)
 
     await callback.answer("Chat banned")
     await update_moderation_message(
@@ -499,3 +499,74 @@ async def ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
         f"☢️ Chat BANNED by <b>{html.escape(user_name)}</b>",
         trigger.content if trigger else None,
     )
+
+
+async def _after_chat_banned(session: AsyncSession, chat_id: int) -> None:
+    """Общие последствия бана чата: сброс кэша бана, выход бота, наблюдение за чатами нарушителей."""
+    with contextlib.suppress(Exception):
+        await valkey.delete(f"banned_chat:{chat_id}")
+
+    try:
+        await bot.leave_chat(chat_id)
+    except Exception as e:
+        logger.warning(f"Failed to leave chat {chat_id}: {e}")
+
+    try:
+        watched = await watch_chats_of_offenders(session, chat_id)
+        if watched:
+            logger.info("Chat %s ban put %d chats of its offenders under watch", chat_id, len(watched))
+    except Exception:
+        logger.exception("Failed to propagate watch after ban of chat %s", chat_id)
+
+
+def _parse_chat_id(data: str | None) -> int | None:
+    try:
+        return int((data or "").split(":")[1])
+    except (IndexError, ValueError):
+        return None
+
+
+@router.callback_query(F.data.startswith("cw_ban:"))
+async def watch_ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
+    """Кнопка «Забанить чат» в карточке чата под наблюдением."""
+    i18n = translator_hub.get_translator_by_locale(ROOT_LOCALE)
+    chat_id = _parse_chat_id(callback.data)
+    if chat_id is None:
+        await callback.answer("Invalid data")
+        return
+    user_name = callback.from_user.username or callback.from_user.full_name
+
+    if await session.get(BannedChat, chat_id) is not None:
+        await callback.answer(i18n.chat.watch.already.handled(), show_alert=True)
+        return
+
+    session.add(BannedChat(chat_id=chat_id, reason=f"Banned via chat watch card by {user_name}"))
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        await callback.answer(i18n.chat.watch.already.handled(), show_alert=True)
+        return
+
+    await _after_chat_banned(session, chat_id)
+
+    await callback.answer(i18n.chat.watch.ban.done())
+    await update_moderation_message(callback.message, i18n.chat.watch.banned(user=html.escape(user_name)))
+
+
+@router.callback_query(F.data.startswith("cw_clear:"))
+async def watch_clear_chat(callback: CallbackQuery, session: AsyncSession) -> None:
+    """Кнопка «Снять наблюдение» в карточке чата под наблюдением."""
+    i18n = translator_hub.get_translator_by_locale(ROOT_LOCALE)
+    chat_id = _parse_chat_id(callback.data)
+    if chat_id is None:
+        await callback.answer("Invalid data")
+        return
+    user_name = callback.from_user.username or callback.from_user.full_name
+
+    if not await clear_watch(session, chat_id, actor_id=callback.from_user.id):
+        await callback.answer(i18n.chat.watch.already.handled(), show_alert=True)
+        return
+
+    await callback.answer(i18n.chat.watch.clear.done())
+    await update_moderation_message(callback.message, i18n.chat.watch.cleared(user=html.escape(user_name)))

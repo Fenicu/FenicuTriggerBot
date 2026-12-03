@@ -37,6 +37,7 @@ from app.services.chat_service import (
     update_chat_settings,
     update_chat_settings_specific,
 )
+from app.services.chat_watch_service import watch_chats_of_offenders
 from app.services.trigger_service import (
     get_trigger_by_id,
     get_triggers_count,
@@ -369,6 +370,11 @@ async def ban_chat_endpoint(
 
     with contextlib.suppress(Exception):
         await bot.leave_chat(chat_id)
+
+    try:
+        await watch_chats_of_offenders(session, chat_id)
+    except Exception:
+        logger.exception("Failed to propagate watch after ban of chat %s", chat_id)
 
     item = ChatResponse.model_validate(chat)
     item.is_banned = True

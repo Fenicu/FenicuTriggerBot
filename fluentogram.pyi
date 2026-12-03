@@ -367,6 +367,14 @@ class BtnBan:
     @staticmethod
     def chat() -> Literal["""☢️ Забанить чат"""]: ...
 
+class BtnOpen:
+    @staticmethod
+    def admin() -> Literal["""🛠 Открыть в админке"""]: ...
+
+class BtnUnwatch:
+    @staticmethod
+    def chat() -> Literal["""👁 Снять наблюдение"""]: ...
+
 class BtnTags:
     @staticmethod
     def true() -> Literal["""✅ Теги"""]: ...
@@ -388,6 +396,8 @@ class Btn:
     false: BtnFalse
     ban: BtnBan
     tags: BtnTags
+    open: BtnOpen
+    unwatch: BtnUnwatch
 
     @staticmethod
     def close() -> Literal["""🗑 Закрыть"""]: ...
@@ -609,6 +619,31 @@ class ChatBecame:
 
 class Chat:
     became: ChatBecame
+    watch: ChatWatch
+
+class ChatWatchAlready:
+    @staticmethod
+    def handled() -> Literal["""Уже обработано другим модератором"""]: ...
+
+class ChatWatchBan:
+    @staticmethod
+    def done() -> Literal["""Чат забанен"""]: ...
+
+class ChatWatchClear:
+    @staticmethod
+    def done() -> Literal["""Наблюдение снято"""]: ...
+
+class ChatWatch:
+    already: ChatWatchAlready
+    ban: ChatWatchBan
+    clear: ChatWatchClear
+
+    @staticmethod
+    def card(*, title: PossibleValue, chat_id: PossibleValue, reason: PossibleValue, triggers: PossibleValue) -> Literal["""<h3>👁 Чат под наблюдением</h3><p><b>Чат:</b> { $title } · <code>{ $chat_id }</code></p><blockquote><p><b>Причина:</b> { $reason }</p></blockquote><p><b>Неудалённых триггеров:</b> { $triggers }</p><p>Новые триггеры чата приходят модераторам даже при чистом вердикте модели.</p>"""]: ...
+    @staticmethod
+    def banned(*, user: PossibleValue) -> Literal["""☢️ Чат забанен: <b>{ $user }</b>"""]: ...
+    @staticmethod
+    def cleared(*, user: PossibleValue) -> Literal["""✅ Наблюдение снято: <b>{ $user }</b>"""]: ...
 
 class Args:
     @staticmethod

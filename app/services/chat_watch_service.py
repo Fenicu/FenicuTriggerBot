@@ -8,22 +8,33 @@
 Снятое модератором наблюдение (CLEARED) автоматически не возвращается.
 """
 
+import asyncio
+import html
 import logging
 import re
 from functools import lru_cache
 
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputRichMessage
 from sqlalchemy import ColumnElement, Integer, Select, and_, cast, exists, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot.instance import bot
 from app.core.config import settings
+from app.core.database import engine
+from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
 from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
 from app.services.chat_trust_service import revoke_auto_trust
+from app.services.deeplink_service import build_chat_deeplink
 
 logger = logging.getLogger(__name__)
+
+# Карточка шлётся после commit вызывающего кода: отдельная сессия не зависит от его транзакции
+_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 # Категория триггера, отправленного модераторам только из-за наблюдения за чатом
 WATCH_CATEGORY = "Watch"
@@ -272,6 +283,61 @@ async def watch_chats_of_offenders(session: AsyncSession, banned_chat_id: int) -
     return watched
 
 
+async def _count_active_triggers(session: AsyncSession, chat_id: int) -> int:
+    stmt = select(func.count(Trigger.id)).where(Trigger.chat_id == chat_id, Trigger.is_deleted.is_(False))
+    return await session.scalar(stmt) or 0
+
+
+async def build_chat_watch_card(session: AsyncSession, chat_id: int) -> tuple[str, InlineKeyboardMarkup] | None:
+    """Rich-HTML и клавиатура карточки чата под наблюдением; None, если чата нет."""
+    row = (await session.execute(select(Chat.title, Chat.watch_reason).where(Chat.id == chat_id))).first()
+    if row is None:
+        return None
+    triggers = await _count_active_triggers(session, chat_id)
+
+    i18n = translator_hub.get_translator_by_locale(ROOT_LOCALE)
+    text = i18n.chat.watch.card(
+        title=html.escape(row.title or "—", quote=False),
+        chat_id=str(chat_id),
+        reason=html.escape(row.watch_reason or "—", quote=False),
+        triggers=triggers,
+    )
+    # Fluent оборачивает подстановки в FSI/PDI — из id в <code> они попадут в буфер обмена
+    text = text.replace("\u2068", "").replace("\u2069", "")
+
+    keyboard: list[list[InlineKeyboardButton]] = []
+    try:
+        deeplink = await build_chat_deeplink(chat_id)
+    except Exception as e:
+        logger.warning("Failed to build chat deeplink for chat %s: %s", chat_id, e)
+        deeplink = None
+    if deeplink is not None:
+        keyboard.append([InlineKeyboardButton(text=i18n.btn.open.admin(), url=deeplink)])
+    keyboard.append([InlineKeyboardButton(text=i18n.btn.ban.chat(), callback_data=f"cw_ban:{chat_id}")])
+    keyboard.append([InlineKeyboardButton(text=i18n.btn.unwatch.chat(), callback_data=f"cw_clear:{chat_id}")])
+    return text, InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
 async def send_chat_watch_card(chat_id: int) -> None:
-    """Опубликовать карточку чата под наблюдением в канале модерации."""
-    logger.info("chat %s watch card is not implemented yet", chat_id)
+    """Опубликовать карточку чата под наблюдением в канале модерации.
+
+    Сбой отправки не должен откатывать само наблюдение — исключения гасятся.
+    """
+    try:
+        async with _session_factory() as session:
+            card = await build_chat_watch_card(session, chat_id)
+        if card is None:
+            return
+        text, keyboard = card
+        rich_message = InputRichMessage(html=text)
+        try:
+            await bot.send_rich_message(
+                chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
+            )
+        except TelegramRetryAfter as exc:
+            await asyncio.sleep(exc.retry_after)
+            await bot.send_rich_message(
+                chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
+            )
+    except Exception as e:
+        logger.warning("Failed to send chat watch card for chat %s: %s", chat_id, e)
