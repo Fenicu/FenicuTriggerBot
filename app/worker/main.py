@@ -248,7 +248,10 @@ async def _analyze_trigger(task: TriggerModerationTask, msg: RabbitMessage) -> N
         # создаёт 20 пустых триггеров и обходит LLM-модерацию следующих вредоносных.
         llm_used = has_llm_content
         if not has_llm_content:
-            if task.file_id and task.file_type in SPEECH_TYPES:
+            # Смотрим на исходные поля: после strip_usernames «голосовое + @магазин» выглядит
+            # пустым, а это типичная реклама, её должны увидеть модераторы.
+            had_text = bool((task.text_content or "").strip() or (task.caption or "").strip() or task.link_urls)
+            if task.file_id and task.file_type in SPEECH_TYPES and not had_text:
                 logger.info("Trigger %d: bypass AI (%s without text)", task.trigger_id, task.file_type)
                 result: ModerationLLMResult | None = ModerationLLMResult(
                     category="Safe",
@@ -257,7 +260,7 @@ async def _analyze_trigger(task: TriggerModerationTask, msg: RabbitMessage) -> N
                 )
             elif task.file_id and task.file_type:
                 # Медиа есть, но изображение не получено (документ, TGS, сбой кадров),
-                # а текста/подписи нет. Раньше это молча одобрялось как Safe —
+                # а модели нечего читать. Раньше это молча одобрялось как Safe —
                 # неизвестное содержимое нельзя пропускать без алерта.
                 logger.warning(
                     "Trigger %d: media present but no image or text extracted, flagging as AI error",
