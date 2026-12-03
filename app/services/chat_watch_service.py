@@ -24,12 +24,14 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
+from app.db.models.moderation_card import ModerationCardKind
 from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
 from app.services.chat_trust_service import revoke_auto_trust
 from app.services.deeplink_service import build_chat_deeplink
+from app.services.moderation_card_service import record_card
 
 logger = logging.getLogger(__name__)
 
@@ -343,13 +345,15 @@ async def send_chat_watch_card(chat_id: int) -> None:
         text, keyboard = card
         rich_message = InputRichMessage(html=text)
         try:
-            await bot.send_rich_message(
+            sent = await bot.send_rich_message(
                 chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
             )
         except TelegramRetryAfter as exc:
             await asyncio.sleep(exc.retry_after)
-            await bot.send_rich_message(
+            sent = await bot.send_rich_message(
                 chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
             )
     except Exception as e:
         logger.warning("Failed to send chat watch card for chat %s: %s", chat_id, e)
+        return
+    await record_card(kind=ModerationCardKind.CHAT_WATCH, chat_id=chat_id, trigger_id=None, message=sent, html=text)

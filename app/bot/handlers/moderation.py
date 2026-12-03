@@ -33,12 +33,14 @@ from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
 from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat
+from app.db.models.moderation_card import ModerationCardKind
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.schemas.moderation import ModerationAlert
 from app.services.chat_trust_service import register_false_positive
 from app.services.chat_watch_service import clear_watch, watch_chats_of_offenders
 from app.services.deeplink_service import build_chat_deeplink
+from app.services.moderation_card_service import record_card
 from app.services.moderation_history_service import add_history_step
 from app.services.preview_service import generate_preview_url
 from app.services.rich_html import _VOID_TAGS, rich_message_to_html
@@ -238,13 +240,15 @@ async def update_moderation_message(message: Message, status_html: str, trigger_
         logger.error("Failed to update moderation message: %s", e)
 
 
-async def _send_rich_alert(*, chat_id: int, rich_message: InputRichMessage, reply_markup: InlineKeyboardMarkup) -> None:
+async def _send_rich_alert(
+    *, chat_id: int, rich_message: InputRichMessage, reply_markup: InlineKeyboardMarkup
+) -> Message | None:
     try:
-        await bot.send_rich_message(chat_id=chat_id, rich_message=rich_message, reply_markup=reply_markup)
+        return await bot.send_rich_message(chat_id=chat_id, rich_message=rich_message, reply_markup=reply_markup)
     except TelegramRetryAfter as exc:
         await asyncio.sleep(exc.retry_after)
         try:
-            await bot.send_rich_message(chat_id=chat_id, rich_message=rich_message, reply_markup=reply_markup)
+            return await bot.send_rich_message(chat_id=chat_id, rich_message=rich_message, reply_markup=reply_markup)
         except TelegramRetryAfter as retry_exc:
             raise NackMessage(requeue=True) from retry_exc
 
@@ -310,7 +314,7 @@ async def handle_moderation_alert(alert: ModerationAlert) -> None:
         # Send rich alert with buttons; embeddable media (photo/video/animation/audio/voice)
         # rides inside the same message via InputRichMessage.media + tg://-src in the html.
         try:
-            await _send_rich_alert(
+            sent = await _send_rich_alert(
                 chat_id=chat_id,
                 rich_message=InputRichMessage(html=f"{media_html}{rich_html}", media=media or None),
                 reply_markup=keyboard,
@@ -324,7 +328,7 @@ async def handle_moderation_alert(alert: ModerationAlert) -> None:
             if file_id and media_type and media_type not in _LEGACY_MEDIA_TYPES:
                 await _send_media_message(chat_id, media_type, file_id)
             try:
-                await _send_rich_alert(
+                sent = await _send_rich_alert(
                     chat_id=chat_id,
                     rich_message=InputRichMessage(html=rich_html),
                     reply_markup=keyboard,
@@ -333,6 +337,36 @@ async def handle_moderation_alert(alert: ModerationAlert) -> None:
                 raise
             except Exception as e2:
                 logger.error("Failed to send fallback rich alert to moderation channel: %s", e2)
+            else:
+                await _record_alert_card(alert, sent, rich_html)
+        else:
+            embedded = bool(media)
+            await _record_alert_card(
+                alert,
+                sent,
+                rich_html,
+                media_file_id=file_id if embedded else None,
+                media_type=media_type if embedded else None,
+            )
+
+
+async def _record_alert_card(
+    alert: ModerationAlert,
+    sent: Message | None,
+    rich_html: str,
+    *,
+    media_file_id: str | None = None,
+    media_type: str | None = None,
+) -> None:
+    await record_card(
+        kind=ModerationCardKind.TRIGGER,
+        chat_id=alert.chat_id,
+        trigger_id=alert.trigger_id,
+        message=sent,
+        html=rich_html,
+        media_file_id=media_file_id,
+        media_type=media_type,
+    )
 
 
 @router.callback_query(F.data.startswith("mod_safe:"))

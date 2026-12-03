@@ -3,6 +3,7 @@ from .captcha_session import ChatCaptchaSession
 from .chat import BannedChat, Chat
 from .chat_variable import ChatVariable
 from .daily_stat import DailyStat
+from .moderation_card import ModerationCard, ModerationCardKind
 from .moderation_history import ModerationHistory, ModerationStep
 from .reputation_log import ReputationLog
 from .settings_audit import SettingsAuditLog
@@ -20,6 +21,8 @@ __all__ = [
     "ChatTrustHistory",
     "ChatVariable",
     "DailyStat",
+    "ModerationCard",
+    "ModerationCardKind",
     "ModerationHistory",
     "ModerationStep",
     "ReputationLog",
