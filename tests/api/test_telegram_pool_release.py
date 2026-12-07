@@ -21,6 +21,7 @@ from tests.factories import create_chat, create_trigger, create_user
 CHATS = "app.api.v1.endpoints.chats"
 USERS = "app.api.v1.endpoints.users"
 WELCOME = "app.api.v1.endpoints.welcome"
+MEDIA = "app.api.v1.endpoints.media"
 JPEG = b"\xff\xd8\xfffakejpeg"
 
 NETWORK_ERRORS = [
@@ -183,6 +184,47 @@ async def test_read_chat_releases_connection(api_client: AsyncClient, db_session
 
     assert resp.status_code == 200
     assert held == {"get_chat": 0}
+
+
+async def test_token_auth_releases_connection_before_get_chat_member(
+    api_client: AsyncClient, db_session: AsyncSession, _async_engine
+):
+    """Bearer-ветка авторизации не держит соединение во время похода в Telegram."""
+    user = await create_user(db_session)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_auth_token(user.id)}"}
+    held: dict[str, int] = {}
+
+    async def get_chat_member(*_args: object) -> SimpleNamespace:
+        held["get_chat_member"] = _async_engine.pool.checkedout()
+        return SimpleNamespace(status="administrator")
+
+    with patch("app.api.deps.bot", SimpleNamespace(get_chat_member=get_chat_member)):
+        resp = await api_client.get(f"/api/v1/chats/{chat.id}/full-settings", headers=headers)
+
+    assert resp.status_code == 200
+    assert held == {"get_chat_member": 0}
+
+
+async def test_token_auth_releases_connection_before_media_get_file(
+    api_client: AsyncClient, db_session: AsyncSession, _async_engine
+):
+    """Та же Bearer-ветка не держит соединение при скачивании медиа."""
+    admin = await create_user(db_session, is_bot_moderator=True)
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_auth_token(admin.id)}"}
+    held: dict[str, int] = {}
+
+    async def get_file(_file_id: str) -> SimpleNamespace:
+        held["get_file"] = _async_engine.pool.checkedout()
+        return SimpleNamespace(file_size=1, file_path="p.jpg")
+
+    with patch(f"{MEDIA}.bot", SimpleNamespace(get_file=get_file)):
+        resp = await api_client.get("/api/v1/media/info", params={"file_id": "fid"}, headers=headers)
+
+    assert resp.status_code == 200
+    assert held == {"get_file": 0}
 
 
 async def test_welcome_test_releases_connection_before_get_chat(

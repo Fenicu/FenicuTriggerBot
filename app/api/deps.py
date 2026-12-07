@@ -154,6 +154,8 @@ async def _get_user_from_auth_info(auth_info: dict, session: AsyncSession) -> Us
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User not found",
             )
+        # Закрываем транзакцию до похода в Telegram/S3: соединение возвращается в пул
+        await session.commit()
         return user
 
     return await get_or_create_user(
