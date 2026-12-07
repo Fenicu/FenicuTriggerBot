@@ -1,6 +1,16 @@
 import axios, { type InternalAxiosRequestConfig, type AxiosError } from 'axios';
 import { retrieveLaunchParams } from '@telegram-apps/sdk-react';
+import { resetCurrentUserCache } from '../lib/currentUserCache';
+import { errorDetail } from '../lib/errors';
+import { isSilentRequest } from '../lib/request';
 import { toast } from '../store/store';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Не показывать глобальный тост об ошибке (фоновый опрос). */
+    silent?: boolean;
+  }
+}
 import type {
   AuditLogEntry,
   CaptchaResponse,
@@ -84,7 +94,7 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<{ detail?: string }>) => {
+  (error: AxiosError<{ detail?: unknown }>) => {
     // Отменённый/оборванный запрос (размонтирование компонента, устаревший запрос
     // при быстрой смене фильтров) — не ошибка пользователя, тост не нужен. У такого
     // запроса нет error.response, поэтому дальше он бы попал в общую ветку с
@@ -96,14 +106,19 @@ apiClient.interceptors.response.use(
     // Handle 401 - redirect to login
     if (error.response?.status === 401) {
       localStorage.removeItem('auth_token');
+      resetCurrentUserCache();
       if (!window.location.hash.includes('#/login') && !window.location.hash.includes('#/captcha')) {
         window.location.hash = '#/login';
       }
     }
 
     // Extract error message: используем detail от бэкенда, а если его нет -- понятный
-    // русский текст вместо error.message (тот технический и на английском)
-    const message = error.response?.data?.detail || 'Не удалось выполнить запрос. Попробуйте ещё раз.';
+    // русский текст вместо error.message (тот технический и на английском).
+    // 422 detail — массив, его нельзя ни рендерить, ни класть в тост.
+    const alreadyRunning = error.response?.status === 409 && error.config?.url === '/watch/backfill/run';
+    const message = alreadyRunning
+      ? 'Постановка на наблюдение уже идёт'
+      : errorDetail(error.response?.data?.detail);
 
     // Don't show toast for:
     // - 401 (handled by redirect)
@@ -113,7 +128,8 @@ apiClient.interceptors.response.use(
     const isMediaTokenRequest = error.config?.url === '/media/token';
     // - 400 на живом предпросмотре шаблона: ошибка показывается под полем ввода
     const isPatternPreview = error.config?.url === '/watch/patterns/preview';
-    const shouldShowToast = error.response?.status !== 401 &&
+    const shouldShowToast = !isSilentRequest(error.config) &&
+      error.response?.status !== 401 &&
       !(error.response?.status === 404 && isPhotoRequest) &&
       !(error.response?.status === 403 && isMediaTokenRequest) &&
       !(error.response?.status === 400 && isPatternPreview);
@@ -438,8 +454,8 @@ export const chatsApi = {
 // ============ Watch API ============
 
 export const watchApi = {
-  getSummary: async () => {
-    const response = await apiClient.get<WatchSummary>('/watch/summary');
+  getSummary: async (options?: { silent?: boolean }) => {
+    const response = await apiClient.get<WatchSummary>('/watch/summary', { silent: options?.silent });
     return response.data;
   },
 

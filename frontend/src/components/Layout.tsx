@@ -5,6 +5,7 @@ import { MAIN_SCROLL_ELEMENT_ID } from '../lib/chatsListSnapshot';
 import { watchApi } from '../api/client';
 import { setWatchPending, useWatchPending } from '../store/store';
 import { badgeCount } from '../lib/watch';
+import { shouldPollSummary } from '../lib/request';
 
 const WATCH_POLL_MS = 60_000;
 
@@ -25,8 +26,9 @@ const Layout: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
+      if (!shouldPollSummary(document.hidden)) return;
       watchApi
-        .getSummary()
+        .getSummary({ silent: true })
         .then((s) => {
           if (!cancelled) setWatchPending(s.pending);
         })
@@ -34,9 +36,12 @@ const Layout: React.FC = () => {
     };
     refresh();
     const timer = setInterval(refresh, WATCH_POLL_MS);
+    // Вернулись на вкладку — обновляем значок сразу, не ждём минуту
+    document.addEventListener('visibilitychange', refresh);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, [location.pathname]);
 

@@ -1,26 +1,14 @@
 import { useEffect, useState } from 'react';
 import { usersApi } from '../api/client';
+import { loadCurrentUser } from '../lib/currentUserCache';
 import type { CurrentUser } from '../types';
-
-// Роли текущего пользователя запрашиваются один раз за сессию вебаппа
-let cached: Promise<CurrentUser> | null = null;
-
-function loadCurrentUser(): Promise<CurrentUser> {
-  if (!cached) {
-    cached = usersApi.getMe().catch((e) => {
-      cached = null;
-      throw e;
-    });
-  }
-  return cached;
-}
 
 export function useCurrentUser(): CurrentUser | null {
   const [user, setUser] = useState<CurrentUser | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    loadCurrentUser()
+    loadCurrentUser(() => usersApi.getMe())
       .then((u) => {
         if (!cancelled) setUser(u);
       })
