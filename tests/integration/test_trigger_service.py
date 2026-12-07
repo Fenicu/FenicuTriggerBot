@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.trigger import AccessLevel, MatchType, ModerationStatus, Trigger
 from app.services import trigger_service
+from app.services.chat_watch_service import WATCH_CATEGORY
 from tests.factories import create_banned_chat, create_chat, create_trigger, create_user
 
 
@@ -772,6 +773,43 @@ async def test_approve_trigger_flagged_increments_chat_false_positive_count(db_s
 
     await db_session.refresh(chat)
     assert chat.moderation_false_positive_count == 1
+
+
+async def test_approve_watch_cards_does_not_count_false_positives_or_build_trust(db_session, monkeypatch):
+    """Одобрение Watch-карточек не накручивает счётчик и не выдаёт доверие после снятия."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "TRUST_AUTO_FALSE_POSITIVE_THRESHOLD", 3)
+    chat = await create_chat(db_session, moderation_false_positive_count=0)
+    user = await create_user(db_session)
+    admin = await create_user(db_session, first_name="Admin")
+    triggers = [
+        await create_trigger(
+            db_session,
+            chat_id=chat.id,
+            user_id=user.id,
+            moderation_status=ModerationStatus.FLAGGED,
+            moderation_category=WATCH_CATEGORY,
+        )
+        for _ in range(4)
+    ]
+    await db_session.commit()
+
+    for trigger in triggers[:3]:
+        await trigger_service.approve_trigger(db_session, trigger.id, admin.id)
+
+    await db_session.refresh(chat)
+    assert chat.moderation_false_positive_count == 0
+    assert chat.is_trusted is False
+
+    # Снятие наблюдения не превращает следующее одобрение Watch-карточки в выдачу доверия
+    chat.watch_status = "cleared"
+    await db_session.commit()
+    await trigger_service.approve_trigger(db_session, triggers[3].id, admin.id)
+
+    await db_session.refresh(chat)
+    assert chat.moderation_false_positive_count == 0
+    assert chat.is_trusted is False
 
 
 async def test_approve_trigger_concurrent_second_call_does_not_double_count(_async_engine, db_session):

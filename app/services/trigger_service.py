@@ -66,7 +66,7 @@ from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import AccessLevel, MatchType, ModerationStatus, Trigger
 from app.schemas.moderation import ModerationCardUpdate, TriggerModerationTask
 from app.services.chat_trust_service import register_false_positive
-from app.services.chat_watch_service import ensure_watch_for_author
+from app.services.chat_watch_service import WATCH_CATEGORY, ensure_watch_for_author_isolated
 from app.services.daily_stats_service import count_trigger_usage
 from app.services.moderation_card_service import publish_card_update
 from app.services.moderation_history_service import add_history_step
@@ -211,11 +211,11 @@ async def create_trigger(
 
     # Сигналы наблюдения проверяются на каждом создании; чат под наблюдением
     # модерацию не пропускает, даже если чат или автор доверенные.
+    # Проверка идёт в собственной сессии: её ошибка не откатывает объекты вызывающего.
     try:
-        watched = await ensure_watch_for_author(session, chat_id, created_by)
+        watched = await ensure_watch_for_author_isolated(chat_id, created_by)
     except Exception:
         logger.exception("Chat watch check failed for chat %s, author %s", chat_id, created_by)
-        await session.rollback()
         watched = False
     if watched:
         skip_moderation = False
@@ -305,7 +305,9 @@ async def approve_trigger(
         return None
 
     previous_status = trigger.moderation_status
-    was_flagged = previous_status == ModerationStatus.FLAGGED
+    # Watch-флаг — верный Safe-вердикт модели в наблюдаемом чате; одобрение такой
+    # карточки не должно считаться ложным срабатыванием и приближать авто-доверие.
+    was_flagged = previous_status == ModerationStatus.FLAGGED and trigger.moderation_category != WATCH_CATEGORY
     reason = f"Manual Approve by Admin {admin_id}"
 
     stmt = (

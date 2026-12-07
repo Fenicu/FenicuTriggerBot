@@ -1,11 +1,12 @@
 """Наблюдение за чатом во всех путях создания триггера."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from app.db.models.chat import ChatWatchStatus
 from app.db.models.trigger import ModerationStatus, Trigger
-from app.services import chat_trust_service, chat_watch_service, trigger_service
+from app.services import chat_trust_service, chat_watch_service, trigger_service, watch_rules_service
 
 from tests.factories import create_banned_chat, create_chat, create_trigger, create_user
 
@@ -97,6 +98,39 @@ async def test_create_trigger_by_anonymous_admin_does_not_watch_chat(db_session,
     await db_session.refresh(chat)
     assert chat.watch_status is None
     externals["card"].assert_not_awaited()
+
+
+async def test_backtracking_pattern_does_not_block_trigger_creation(db_session, externals):
+    """Катастрофический шаблон проверяется с statement_timeout и не вешает создание."""
+    await watch_rules_service.create_pattern(db_session, r"(\w+\s?)+кладмен", created_by=None)
+    user = await create_user(db_session, first_name="a" * 26)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    trigger = await asyncio.wait_for(
+        trigger_service.create_trigger(db_session, chat.id, "key", {"text": "hi"}, created_by=user.id),
+        timeout=8,
+    )
+
+    assert trigger.id is not None
+    await db_session.refresh(chat)
+    assert chat.watch_status is None
+
+
+async def test_create_trigger_survives_watch_check_failure(db_session, externals):
+    """Сбой проверки автора не откатывает сессию вызывающего и не теряет триггер."""
+    user = await create_user(db_session)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    with patch.object(
+        trigger_service, "ensure_watch_for_author_isolated", new=AsyncMock(side_effect=RuntimeError("boom"))
+    ):
+        trigger = await trigger_service.create_trigger(db_session, chat.id, "key", {"text": "hi"}, created_by=user.id)
+
+    assert trigger.id is not None
+    # Объект чата не протух после ошибки: заголовок читается без MissingGreenlet
+    assert chat.title == "Test Chat"
 
 
 async def test_create_trigger_in_cleared_chat_keeps_skip(db_session):

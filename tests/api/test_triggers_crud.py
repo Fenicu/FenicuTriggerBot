@@ -49,6 +49,31 @@ async def test_create_trigger_minimal(api_client: AsyncClient, db_session: Async
 
 
 @pytest.mark.asyncio
+async def test_create_trigger_survives_watch_check_failure(
+    api_client: AsyncClient, db_session: AsyncSession, monkeypatch
+):
+    """Сбой проверки наблюдения не откатывает сессию: API отдаёт 201, а не 500."""
+    from app.services import trigger_service
+
+    admin_id = await _seed_admin(db_session)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("watch check failed")
+
+    monkeypatch.setattr(trigger_service, "ensure_watch_for_author_isolated", boom)
+
+    resp = await api_client.post(
+        "/api/v1/triggers/",
+        json={"chat_id": chat.id, "key_phrase": "hello", "content": {"text": "world"}},
+        headers=_admin_headers(admin_id),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["key_phrase"] == "hello"
+
+
+@pytest.mark.asyncio
 async def test_create_trigger_rich(api_client: AsyncClient, db_session: AsyncSession):
     """rich=True форсирует is_template=True, возвращает 201."""
     admin_id = await _seed_admin(db_session)
