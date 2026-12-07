@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus
 from app.schemas.moderation import TriggerModerationTask
+from app.services.trigger_service import build_moderation_task
 from app.worker.main import analyze_trigger
 from app.worker.service import MediaResult
 from tests.factories import create_chat, create_trigger
@@ -80,6 +81,49 @@ async def test_speech_media_with_caption_moderated_without_transcript(msg, file_
     assert "transcript" not in mock_handle.call_args.kwargs
     steps = [c.args[2] for c in mock_history.call_args_list]
     assert ModerationStep.TRANSCRIBED not in steps
+    msg.ack.assert_called_once()
+
+
+async def test_audio_title_goes_to_model_instead_of_bypass(msg, db_session):
+    """Название и исполнитель аудио — это текст: реклама в них должна дойти до модели."""
+    chat = await create_chat(db_session)
+    trigger = await create_trigger(
+        db_session,
+        chat.id,
+        content={
+            "audio": {
+                "file_id": "file123",
+                "title": "Купи клад в телеге",
+                "performer": "Shop",
+                "file_name": "promo.mp3",
+            }
+        },
+        moderation_status=ModerationStatus.PENDING,
+    )
+    await db_session.commit()
+    task = build_moderation_task(trigger, user_id=trigger.created_by)
+    assert "Купи клад в телеге" in (task.text_content or "")
+    assert "Shop" in (task.text_content or "")
+
+    session_context = MagicMock()
+    session_context.__aenter__ = AsyncMock(return_value=db_session)
+    session_context.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("app.worker.main.build_link_context", new_callable=AsyncMock, return_value=("", [])),
+        patch(
+            "app.worker.main.moderate",
+            new_callable=AsyncMock,
+            return_value=MagicMock(category="Safe", confidence=0.9, reasoning="ok"),
+        ) as mock_moderate,
+        patch("app.worker.main.handle_moderation_result", new_callable=AsyncMock),
+        patch("app.worker.main.valkey", AsyncMock()),
+        patch("app.worker.main.async_session", return_value=session_context),
+    ):
+        await analyze_trigger(task, msg)
+
+    mock_moderate.assert_called_once()
+    assert "Купи клад в телеге" in mock_moderate.call_args.kwargs["text"]
     msg.ack.assert_called_once()
 
 

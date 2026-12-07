@@ -122,6 +122,18 @@ def build_moderation_task(trigger: Trigger, *, user_id: int | None, silent: bool
         caption = degrade_to_html(caption) if caption else ""
     file_id, file_type = get_file_info_from_content(content)
 
+    # У аудио текст бывает только в метаданных: название, исполнитель и имя файла
+    # должны попасть и в контекст модели, и в признак «текст есть» (иначе реклама
+    # в названии трека уходила бы в bypass Safe).
+    audio = content.get("audio")
+    if isinstance(audio, dict):
+        audio_parts = [
+            str(audio[key]).strip() for key in ("title", "performer", "file_name") if audio.get(key)
+        ]
+        if audio_parts:
+            audio_str = "Audio: " + " | ".join(dict.fromkeys(audio_parts))
+            text_content = f"{text_content}\n{audio_str}" if text_content else audio_str
+
     hidden_urls = [
         entity["url"]
         for entity in [*(content.get("entities") or []), *(content.get("caption_entities") or [])]
