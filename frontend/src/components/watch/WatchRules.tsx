@@ -10,6 +10,7 @@ import type {
   WatchPatternList,
   WatchPatternPreview,
 } from '../../types';
+import { errorDetail } from '../../lib/errors';
 import { chatsWord, moreLabel, usernameLabel } from '../../lib/watch';
 import { formatDateTime } from '../../lib/dateFormat';
 import Skeleton from '../Skeleton';
@@ -88,6 +89,9 @@ const progressText = (p: WatchBackfillProgress): string => {
     const when = p.finished_at ? ` · ${formatDateTime(p.finished_at)}` : '';
     return `Готово: поставлено ${p.watched} из ${p.total}${when}`;
   }
+  if (p.status === 'interrupted') {
+    return `Прогон прерван (перезапуск API): поставлено ${p.watched} из ${p.total}. Можно запустить заново`;
+  }
   if (p.status === 'failed') return `Прогон прервался: поставлено ${p.watched} из ${p.total}. Подробности в логах API`;
   return '';
 };
@@ -133,8 +137,12 @@ const ApplyCard: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
       if (!confirmed) return;
       setProgress(await watchApi.runBackfill());
       toast.success('Постановка на наблюдение запущена');
-    } catch {
-      // Ошибку показал перехватчик
+    } catch (e) {
+      if (axios.isAxiosError(e) && e.response?.status === 409) {
+        // Уже идёт другой запуск: показываем его прогресс и включаем опрос
+        setProgress(await watchApi.getBackfillProgress());
+      }
+      // Остальные ошибки показал перехватчик
     } finally {
       setStarting(false);
     }
@@ -195,7 +203,7 @@ const NewPatternCard: React.FC<{ onSaved: (p: WatchPattern) => void; onDryRun: (
         .catch((e) => {
           if (axios.isCancel(e)) return;
           setPreview(null);
-          setError(axios.isAxiosError(e) ? (e.response?.data?.detail ?? 'Не удалось проверить шаблон') : 'Не удалось проверить шаблон');
+          setError(errorDetail(axios.isAxiosError(e) ? e.response?.data?.detail : undefined, 'Не удалось проверить шаблон'));
         });
     }, PREVIEW_DEBOUNCE_MS);
     return () => {
@@ -245,6 +253,7 @@ const NewPatternCard: React.FC<{ onSaved: (p: WatchPattern) => void; onDryRun: (
         value={draft}
         onChange={(e) => change(e.target.value)}
         placeholder="например: ищу\s*(водител|дроп)"
+        maxLength={200}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
@@ -331,6 +340,7 @@ const WatchRules: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
       title: 'Изменить шаблон',
       message: 'Регулярное выражение без учёта регистра',
       defaultValue: p.pattern,
+      maxLength: 200,
       confirmText: 'Сохранить',
     });
     if (!value || value.trim() === p.pattern) return;

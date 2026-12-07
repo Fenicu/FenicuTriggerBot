@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { resetCurrentUserCache } from '../lib/currentUserCache';
 
 // ============ Types ============
 
@@ -29,6 +30,7 @@ export interface PromptModalState {
   message?: string;
   placeholder?: string;
   defaultValue?: string;
+  maxLength?: number;
   confirmText?: string;
   cancelText?: string;
   onConfirm: (value: string) => void;
@@ -90,6 +92,7 @@ interface AppState {
     message?: string;
     placeholder?: string;
     defaultValue?: string;
+    maxLength?: number;
     confirmText?: string;
     cancelText?: string;
     onConfirm: (value: string) => void;
@@ -147,6 +150,7 @@ export const useAppStore = create<AppState>()(
         })),
       logout: () => {
         localStorage.removeItem('auth_token');
+        resetCurrentUserCache();
         set({ auth: initialAuthState });
       },
 
@@ -199,7 +203,17 @@ export const useAppStore = create<AppState>()(
 
       // Prompt Modal
       promptModal: initialPromptModal,
-      showPromptModal: ({ title, message, placeholder, defaultValue, confirmText, cancelText, onConfirm, onCancel }) =>
+      showPromptModal: ({
+        title,
+        message,
+        placeholder,
+        defaultValue,
+        maxLength,
+        confirmText,
+        cancelText,
+        onConfirm,
+        onCancel,
+      }) =>
         set({
           promptModal: {
             isOpen: true,
@@ -207,6 +221,7 @@ export const useAppStore = create<AppState>()(
             message,
             placeholder,
             defaultValue,
+            maxLength,
             confirmText: confirmText || 'Отправить',
             cancelText: cancelText || 'Отмена',
             onConfirm,
@@ -296,6 +311,7 @@ export const prompt = (options: {
   message?: string;
   placeholder?: string;
   defaultValue?: string;
+  maxLength?: number;
   confirmText?: string;
   cancelText?: string;
 }): Promise<string | null> => {

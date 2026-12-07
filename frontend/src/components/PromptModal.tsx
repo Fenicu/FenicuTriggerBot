@@ -5,8 +5,18 @@ import { usePromptModal } from '../store/store';
 // Замена window.prompt(): в Telegram WebView нативные диалоги заблокированы и
 // window.prompt() всегда молча возвращает null. Паттерн — как у ConfirmModal.
 const PromptModal: React.FC = () => {
-  const { isOpen, title, message, placeholder, defaultValue, confirmText, cancelText, onConfirm, onCancel } =
-    usePromptModal();
+  const {
+    isOpen,
+    title,
+    message,
+    placeholder,
+    defaultValue,
+    maxLength,
+    confirmText,
+    cancelText,
+    onConfirm,
+    onCancel,
+  } = usePromptModal();
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -97,6 +107,7 @@ const PromptModal: React.FC = () => {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={placeholder}
+          maxLength={maxLength}
           className="w-full bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text mb-6 outline-none focus:border-button transition-colors"
         />
 

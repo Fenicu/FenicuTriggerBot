@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
+import { errorDetail } from '../lib/errors';
 import type { Chat, PaginatedResponse } from '../types';
 import Breadcrumbs from '../components/Breadcrumbs';
 import Skeleton from '../components/Skeleton';
@@ -208,7 +209,7 @@ const ChatsPage: React.FC = () => {
     } catch (error: any) {
       if (requestIdRef.current !== requestId) return;
       console.error(error);
-      setError(error.response?.data?.detail || error.message || 'Не удалось загрузить чаты');
+      setError(errorDetail(error.response?.data?.detail, error.message || 'Не удалось загрузить чаты'));
     } finally {
       if (requestIdRef.current === requestId) {
         setLoading(false);

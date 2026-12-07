@@ -147,6 +147,7 @@ const ChatDetails: React.FC = () => {
       title: 'Наблюдение за чатом',
       message: 'Новые триггеры чата будут уходить модераторам даже при чистом вердикте модели. Укажите причину.',
       placeholder: 'Причина…',
+      maxLength: 1000,
       confirmText: 'Поставить',
     });
     if (!reason) return;

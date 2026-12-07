@@ -3,6 +3,7 @@ import { captchaApi, chatsApi } from '../api/client';
 import { Loader2, Check, CheckCircle, XCircle, ShieldCheck, Shield, Clock } from 'lucide-react';
 import type { Chat, CaptchaSessionKind } from '../types';
 import { parseCaptchaToken } from '../lib/captchaToken';
+import { errorDetail } from '../lib/errors';
 import { AxiosError } from 'axios';
 
 type Status = 'init' | 'idle' | 'verifying_human' | 'verifying_api' | 'success' | 'error';
@@ -51,7 +52,10 @@ const CaptchaPage: React.FC = () => {
       } catch (err) {
         if (!mountedRef.current) return;
         setStatus('error');
-        const message = err instanceof AxiosError ? err.response?.data?.detail : 'Не удалось проверить статус капчи.';
+        const message =
+          err instanceof AxiosError
+            ? errorDetail(err.response?.data?.detail, 'Не удалось проверить статус капчи.')
+            : 'Не удалось проверить статус капчи.';
         setErrorMessage(message || 'Не удалось проверить статус капчи.');
       }
     };
@@ -120,7 +124,10 @@ const CaptchaPage: React.FC = () => {
       }
 
       setStatus('error');
-      const message = err instanceof AxiosError ? err.response?.data?.detail : 'Не удалось пройти капчу.';
+      const message =
+        err instanceof AxiosError
+          ? errorDetail(err.response?.data?.detail, 'Не удалось пройти капчу.')
+          : 'Не удалось пройти капчу.';
       setErrorMessage(message || 'Не удалось пройти капчу.');
       setChecked(false);
     }

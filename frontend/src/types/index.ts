@@ -412,7 +412,7 @@ export interface WatchDryRun {
 }
 
 export interface WatchBackfillProgress {
-  status: 'idle' | 'running' | 'completed' | 'failed';
+  status: 'idle' | 'running' | 'completed' | 'failed' | 'interrupted';
   total: number;
   processed: number;
   watched: number;
