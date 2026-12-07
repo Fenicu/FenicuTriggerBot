@@ -68,8 +68,17 @@ async def create_pattern(
     session.add(row)
     await session.commit()
     await session.refresh(row)
-    invalidate_name_patterns()
+    await _invalidate_caches()
     return row
+
+
+async def _invalidate_caches() -> None:
+    """Сбросить кэш шаблонов и счётчиков страницы наблюдения."""
+    invalidate_name_patterns()
+    # Локальный импорт: watch_admin_service импортирует этот модуль для подсчёта совпадений
+    from app.services.watch_admin_service import invalidate_watch_cache
+
+    await invalidate_watch_cache()
 
 
 async def update_pattern(
@@ -84,7 +93,7 @@ async def update_pattern(
         row.is_enabled = is_enabled
     await session.commit()
     await session.refresh(row)
-    invalidate_name_patterns()
+    await _invalidate_caches()
     return row
 
 
@@ -94,7 +103,7 @@ async def delete_pattern(session: AsyncSession, pattern_id: int) -> bool:
         return False
     await session.delete(row)
     await session.commit()
-    invalidate_name_patterns()
+    await _invalidate_caches()
     return True
 
 

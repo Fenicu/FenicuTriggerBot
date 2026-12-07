@@ -38,7 +38,6 @@ from app.services.watch_rules_service import (
     create_pattern,
     delete_pattern,
     list_patterns,
-    pattern_user_counts,
     update_pattern,
     validate_pattern,
 )
@@ -132,7 +131,7 @@ def _bad_pattern(error: PatternError) -> HTTPException:
 async def get_patterns(session: SessionDep, admin: AdminDep) -> WatchPatternListResponse:
     """Шаблоны имён с числом совпавших пользователей."""
     rows = await list_patterns(session)
-    counts = await pattern_user_counts(session, [r.pattern for r in rows])
+    counts = await watch_admin_service.pattern_counts_cached(session, [r.pattern for r in rows])
     items = []
     for row, count in zip(rows, counts, strict=True):
         item = WatchPatternItem.model_validate(row)
@@ -143,7 +142,7 @@ async def get_patterns(session: SessionDep, admin: AdminDep) -> WatchPatternList
 
 async def _pattern_item(session: AsyncSession, row: WatchNamePattern) -> WatchPatternItem:
     item = WatchPatternItem.model_validate(row)
-    item.matched_users = (await pattern_user_counts(session, [row.pattern]))[0]
+    item.matched_users = (await watch_admin_service.pattern_counts_cached(session, [row.pattern]))[0]
     return item
 
 
