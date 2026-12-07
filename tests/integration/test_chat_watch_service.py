@@ -209,6 +209,19 @@ async def test_manual_watch_of_cleared_chat_is_allowed_and_audited(db_session):
     assert entries[0].changes[0]["new"] == "watched"
 
 
+async def test_clear_watch_does_nothing_for_never_watched_chat(db_session, monkeypatch):
+    publish = AsyncMock()
+    monkeypatch.setattr(chat_watch_service, "publish_card_update", publish)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    assert await chat_watch_service.clear_watch(db_session, chat.id) is False
+
+    chat = await _reload(db_session, chat.id)
+    assert chat.watch_status is None
+    publish.assert_not_awaited()
+
+
 async def test_clear_watch_sets_cleared_and_blocks_auto_watch(db_session):
     moderator = await create_user(db_session)
     chat = await create_chat(db_session)

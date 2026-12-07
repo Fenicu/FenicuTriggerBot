@@ -132,6 +132,30 @@ async def test_unwatch_endpoint_sets_cleared(api_client: AsyncClient, db_session
     assert resp.json()["watch_status"] == "cleared"
 
 
+async def test_unwatch_never_watched_chat_returns_unchanged(api_client: AsyncClient, db_session: AsyncSession):
+    admin_id = await _admin(db_session)
+    chat = await create_chat(db_session)
+    await db_session.commit()
+
+    resp = await api_client.post(f"/api/v1/chats/{chat.id}/unwatch", headers=_headers(admin_id))
+
+    assert resp.status_code == 200
+    assert resp.json()["watch_status"] is None
+    await db_session.refresh(chat)
+    assert chat.watch_status is None
+
+
+async def test_unwatch_cleared_chat_returns_unchanged(api_client: AsyncClient, db_session: AsyncSession):
+    admin_id = await _admin(db_session)
+    chat = await create_chat(db_session, watch_status=ChatWatchStatus.CLEARED)
+    await db_session.commit()
+
+    resp = await api_client.post(f"/api/v1/chats/{chat.id}/unwatch", headers=_headers(admin_id))
+
+    assert resp.status_code == 200
+    assert resp.json()["watch_status"] == "cleared"
+
+
 async def test_watch_endpoints_404_and_auth(api_client: AsyncClient, db_session: AsyncSession):
     admin_id = await _admin(db_session)
     plain_user = await create_user(db_session)

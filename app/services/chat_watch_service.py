@@ -324,9 +324,11 @@ async def clear_watch(
     Открытые карточки наблюдения за чатом закрываются; notify_cards=False — их закрывает вызывающий.
     """
     previous = await session.scalar(select(Chat.watch_status).where(Chat.id == chat_id))
+    # Снимать можно только наблюдение: NULL (никогда не наблюдался) не становится
+    # CLEARED, иначе случайный unwatch навсегда запрещает автоматическое наблюдение.
     stmt = (
         update(Chat)
-        .where(Chat.id == chat_id, Chat.watch_status.is_distinct_from(ChatWatchStatus.CLEARED))
+        .where(Chat.id == chat_id, Chat.watch_status == ChatWatchStatus.WATCHED)
         .values(watch_status=ChatWatchStatus.CLEARED)
         .returning(Chat.id)
         .execution_options(synchronize_session=False)
