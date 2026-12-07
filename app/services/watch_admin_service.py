@@ -40,6 +40,9 @@ QueueFilter = Literal["pending", "watched", "cleared"]
 BACKFILL_PROGRESS_KEY = "watch_backfill_progress"
 BACKFILL_LOCK_KEY = "watch_backfill_lock"
 BACKFILL_TTL_SECONDS = 7200
+# Короткий TTL замка + heartbeat на каждом шаге: после жёсткого падения API
+# новый запуск не ждёт два часа, а зависший прогон не теряет замок.
+BACKFILL_LOCK_TTL_SECONDS = 60
 BACKFILL_DELAY_SECONDS = DEFAULT_DELAY_SECONDS
 
 # Страница наблюдения тяжёлая: счётчики и совпадения по 88k пользователей кэшируются
@@ -497,8 +500,12 @@ async def get_backfill_progress() -> dict:
     progress = await valkey.hgetall(BACKFILL_PROGRESS_KEY)
     if not progress:
         return {"status": "idle", "total": 0, "processed": 0, "watched": 0}
+    status = progress.get("status", "running")
+    if status == "running" and not await valkey.exists(BACKFILL_LOCK_KEY):
+        # Замок истёк без завершения: процесс API перезапустили посреди прогона
+        status = "interrupted"
     return {
-        "status": progress.get("status", "running"),
+        "status": status,
         "total": int(progress.get("total", 0)),
         "processed": int(progress.get("processed", 0)),
         "watched": int(progress.get("watched", 0)),
@@ -513,11 +520,16 @@ async def _run_backfill(actor: str) -> None:
         async with _session_factory() as session:
             candidates = await collect_candidates(session)
             await valkey.hset(BACKFILL_PROGRESS_KEY, mapping={"status": "running", "total": len(candidates)})
+            # Подсчёт кандидатов мог занять минуты — продлеваем замок перед циклом
+            await valkey.expire(BACKFILL_LOCK_KEY, BACKFILL_LOCK_TTL_SECONDS)
+            await valkey.expire(BACKFILL_PROGRESS_KEY, BACKFILL_TTL_SECONDS)
 
             async def on_step(watched: bool) -> None:
                 await valkey.hincrby(BACKFILL_PROGRESS_KEY, "processed", 1)
                 if watched:
                     await valkey.hincrby(BACKFILL_PROGRESS_KEY, "watched", 1)
+                await valkey.expire(BACKFILL_PROGRESS_KEY, BACKFILL_TTL_SECONDS)
+                await valkey.expire(BACKFILL_LOCK_KEY, BACKFILL_LOCK_TTL_SECONDS)
 
             watched = await apply_candidates(session, candidates, delay=BACKFILL_DELAY_SECONDS, on_step=on_step)
         logger.info("watch backfill by %s: %d of %d chats watched", actor, len(watched), len(candidates))
@@ -536,7 +548,7 @@ async def _run_backfill(actor: str) -> None:
 
 async def start_backfill(actor: str) -> bool:
     """Запустить backfill в фоне. False — уже идёт другой запуск."""
-    if not await valkey.set(BACKFILL_LOCK_KEY, actor, nx=True, ex=BACKFILL_TTL_SECONDS):
+    if not await valkey.set(BACKFILL_LOCK_KEY, actor, nx=True, ex=BACKFILL_LOCK_TTL_SECONDS):
         return False
     await valkey.delete(BACKFILL_PROGRESS_KEY)
     await valkey.hset(
