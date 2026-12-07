@@ -1,63 +1,21 @@
-"""Шаблоны подозрительных имён и их проверка в Python."""
+"""Шаблоны подозрительных имён: движок проверки только Postgres."""
 
-import re
-
-import pytest
 from app.services.chat_watch_service import (
     DEFAULT_NAME_PATTERNS,
     author_display_name,
-    is_suspicious_name,
-    matching_pattern,
+    name_text,
 )
 
 
-@pytest.mark.parametrize(
-    ("first", "last", "username"),
-    [
-        ("Ищу курьера", None, None),
-        ("ИЩУ", "АДМИНА", None),
-        ("Нужны", "курьеры", None),
-        ("Требуется сотрудник", None, "shop"),
-        ("Кладмен", None, None),
-        ("Работа", "закладки", None),
-        ("Требуются", "минёры", None),
-        ("Ищу склад", None, None),
-    ],
-)
-def test_suspicious_names_match(first, last, username):
-    assert is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS) is True
-
-
-@pytest.mark.parametrize(
-    ("first", "last", "username"),
-    [
-        ("Иван", "Петров", "ivan"),
-        ("Ищу", None, None),
-        ("Курьер", "Доставка", None),
-        (None, None, None),
-        ("Админ", None, None),
-    ],
-)
-def test_ordinary_names_do_not_match(first, last, username):
-    assert is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS) is False
-
-
-def test_default_patterns_compile_in_python():
-    for pattern in DEFAULT_NAME_PATTERNS:
-        re.compile(pattern, re.IGNORECASE)
+def test_default_patterns_are_three_non_empty_strings():
     assert len(DEFAULT_NAME_PATTERNS) == 3
+    assert all(isinstance(p, str) and p.strip() for p in DEFAULT_NAME_PATTERNS)
 
 
-def test_custom_patterns_are_used():
-    assert is_suspicious_name("Продам гараж", None, None, ("продам",)) is True
-    assert is_suspicious_name("Ищу курьера", None, None, ("продам",)) is False
-    assert is_suspicious_name("Ищу курьера", None, None, ()) is False
-
-
-def test_matching_pattern_returns_first_match():
-    patterns = ("продам", "кладмен", "клад")
-    assert matching_pattern("Кладмен", None, None, patterns) == "кладмен"
-    assert matching_pattern("Иван", None, None, patterns) is None
+def test_name_text_joins_only_present_parts():
+    assert name_text("Ищу", "курьера", "shop") == "Ищу курьера shop"
+    assert name_text("Ищу", None, None) == "Ищу"
+    assert name_text(None, None, None) == ""
 
 
 def test_author_display_name():

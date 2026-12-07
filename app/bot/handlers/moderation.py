@@ -38,7 +38,7 @@ from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.schemas.moderation import ModerationAlert, ModerationCardUpdate
 from app.services.chat_trust_service import register_false_positive
-from app.services.chat_watch_service import clear_watch, watch_chats_of_offenders
+from app.services.chat_watch_service import WATCH_CATEGORY, clear_watch, watch_chats_of_offenders
 from app.services.deeplink_service import build_chat_deeplink
 from app.services.moderation_card_service import (
     CARD_UPDATES_QUEUE,
@@ -463,7 +463,8 @@ async def mark_safe(callback: CallbackQuery, session: AsyncSession) -> None:
         await callback.answer("Already handled by another moderator", show_alert=True)
         return
 
-    was_flagged = previous_status == ModerationStatus.FLAGGED
+    # Watch-флаг — верный Safe-вердикт модели в наблюдаемом чате, не ложное срабатывание
+    was_flagged = previous_status == ModerationStatus.FLAGGED and trigger.moderation_category != WATCH_CATEGORY
     reason = f"False positive (marked by {user_name})"
 
     # Условный UPDATE вместо read-then-write: если несколько модераторов одновременно жмут

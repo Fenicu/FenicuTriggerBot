@@ -8,8 +8,8 @@ from app.db.models.moderation_history import ModerationHistory, ModerationStep
 from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus
 from app.db.models.user import User
-from app.services import chat_trust_service, chat_watch_service
-from app.services.chat_watch_service import DEFAULT_NAME_PATTERNS
+from app.services import chat_trust_service, chat_watch_service, watch_rules_service
+from app.services.chat_watch_service import DEFAULT_NAME_PATTERNS, WATCH_CATEGORY
 from sqlalchemy import select
 
 from tests.factories import create_banned_chat, create_chat, create_trigger, create_user
@@ -85,6 +85,51 @@ async def test_offense_trigger_referenced_by_card_ban(db_session):
     await db_session.commit()
 
     assert await chat_watch_service.find_offense(db_session, author.id) == (banned.id, banned.title)
+
+
+async def test_offense_ignores_watch_flagged_trigger_in_banned_chat(db_session):
+    """Watch-флаг — правильный Safe-вердикт наблюдаемого чата, автор не нарушитель."""
+    author = await create_user(db_session)
+    banned = await create_chat(db_session)
+    await create_trigger(
+        db_session,
+        banned.id,
+        author.id,
+        moderation_status=ModerationStatus.FLAGGED,
+        moderation_reason="Safe verdict of watched chat",
+        moderation_category=WATCH_CATEGORY,
+    )
+    await create_banned_chat(db_session, banned.id)
+    await db_session.commit()
+
+    assert await chat_watch_service.find_offense(db_session, author.id) is None
+
+
+async def test_offense_still_counts_model_flagged_author(db_session):
+    author = await create_user(db_session)
+    banned = await create_chat(db_session)
+    await create_trigger(
+        db_session,
+        banned.id,
+        author.id,
+        moderation_status=ModerationStatus.FLAGGED,
+        moderation_reason="Drugs: ad",
+        moderation_category="Drugs",
+    )
+    await create_banned_chat(db_session, banned.id)
+    await db_session.commit()
+
+    assert await chat_watch_service.find_offense(db_session, author.id) == (banned.id, banned.title)
+
+
+async def test_long_number_in_ban_reason_does_not_break_offense_queries(db_session):
+    author = await create_user(db_session)
+    banned = await create_chat(db_session)
+    await create_trigger(db_session, banned.id, author.id, moderation_status=ModerationStatus.SAFE)
+    await create_banned_chat(db_session, banned.id, reason="moderation trigger 99999999999")
+    await db_session.commit()
+
+    assert await chat_watch_service.find_offense(db_session, author.id) is None
 
 
 async def test_offense_trigger_with_manual_banned_history(db_session):
@@ -327,7 +372,7 @@ async def test_get_watch_reason(db_session):
     assert await chat_watch_service.get_watch_reason(db_session, cleared.id) is None
 
 
-async def test_suspicious_name_sql_matches_python(db_session):
+async def test_suspicious_name_clause_matches_expected_names(db_session):
     names = [
         ("Ищу курьера", None, None),
         ("ИЩУ", "АДМИНА", None),
@@ -337,17 +382,47 @@ async def test_suspicious_name_sql_matches_python(db_session):
         ("Ищу", None, None),
         ("Админ", None, "kladmen_shop"),
     ]
-    ids = {}
+    users = []
     for first, last, username in names:
-        user = await create_user(db_session, first_name=first, last_name=last, username=username)
-        ids[user.id] = chat_watch_service.is_suspicious_name(first, last, username, DEFAULT_NAME_PATTERNS)
+        users.append(await create_user(db_session, first_name=first, last_name=last, username=username))
     await db_session.commit()
 
     clause = chat_watch_service.suspicious_name_clause(DEFAULT_NAME_PATTERNS)
     result = await db_session.execute(select(User.id).where(clause))
     sql_ids = set(result.scalars().all())
-    assert sql_ids == {uid for uid, matched in ids.items() if matched}
     assert len(sql_ids) == 4
+    assert sql_ids == {u.id for u in users[:4]}
+
+
+async def test_live_check_and_list_agree(db_session):
+    """Живая проверка автора и список используют одно SQL-условие Postgres."""
+    names = [
+        ("Ищу курьера", None, None),
+        ("Кладмен", None, "shop"),
+        ("Иван", "Петров", "ivan"),
+        ("Работа", "закладки", None),
+    ]
+    users = []
+    for first, last, username in names:
+        users.append(await create_user(db_session, first_name=first, last_name=last, username=username))
+    await db_session.commit()
+
+    clause = chat_watch_service.suspicious_name_clause(DEFAULT_NAME_PATTERNS)
+    listed = set((await db_session.execute(select(User.id).where(clause))).scalars().all())
+    live = {u.id for u in users if await chat_watch_service.author_watch_reason(db_session, u.id) is not None}
+    assert live == listed == {users[0].id, users[1].id, users[3].id}
+
+
+async def test_backslash_b_pattern_agrees_between_live_and_preview(db_session):
+    """\\b в Postgres — backspace, а не граница слова: оба пути не должны совпасть."""
+    author = await create_user(db_session, first_name="дроп")
+    await db_session.commit()
+    await watch_rules_service.create_pattern(db_session, r"дроп\b", created_by=None)
+
+    # В Python re «дроп\b» совпал бы, в Postgres \b — не граница слова
+    assert await chat_watch_service.author_watch_reason(db_session, author.id) is None
+    clause = chat_watch_service.suspicious_name_clause((r"дроп\b",))
+    assert await db_session.scalar(select(User.id).where(clause, User.id == author.id)) is None
 
 
 async def test_auto_trust_is_not_granted_while_watched(db_session):

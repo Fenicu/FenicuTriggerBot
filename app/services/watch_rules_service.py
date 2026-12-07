@@ -1,15 +1,18 @@
 """Шаблоны подозрительных имён для наблюдения за чатами: проверка и правка."""
 
-import re
-
-from sqlalchemy import ColumnElement, func, literal, select
+from sqlalchemy import ColumnElement, func, literal, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.models.user import User
 from app.db.models.watch_pattern import WatchNamePattern
-from app.services.chat_watch_service import TELEGRAM_SERVICE_USER_IDS, invalidate_name_patterns, user_name_sql
+from app.services.chat_watch_service import (
+    PATTERN_QUERY_TIMEOUT_MS,
+    TELEGRAM_SERVICE_USER_IDS,
+    invalidate_name_patterns,
+    user_name_sql,
+)
 
 PATTERN_MAX_LENGTH = 200
 
@@ -30,20 +33,19 @@ async def validate_pattern(session: AsyncSession, pattern: str, *, exclude_id: i
         raise PatternError("Пустой шаблон")
     if len(pattern) > PATTERN_MAX_LENGTH:
         raise PatternError(f"Шаблон длиннее {PATTERN_MAX_LENGTH} символов")
-    try:
-        compiled = re.compile(pattern, re.IGNORECASE)
-    except re.error as e:
-        raise PatternError(f"Неверное регулярное выражение: {e}") from None
-    if compiled.search("") is not None:
-        raise PatternError("Шаблон подходит под пустую строку, то есть под любое имя")
 
-    # SAVEPOINT: ошибка Postgres не должна ломать транзакцию вызывающего
+    # Единственный движок проверки — Postgres: синтаксис и пустое совпадение
+    # проверяются тем же ~*, которым шаблон применяется к именам в списках.
+    # SAVEPOINT и statement_timeout: плохой шаблон не ломает транзакцию и не держит БД.
     try:
         async with session.begin_nested():
-            await session.execute(select(literal("").op("~*")(pattern)))
+            await session.execute(text(f"SET LOCAL statement_timeout = {PATTERN_QUERY_TIMEOUT_MS}"))
+            matches_empty = await session.scalar(select(literal("").op("~*")(pattern)))
     except DBAPIError as e:
         detail = str(e.orig).splitlines()[0] if e.orig is not None else str(e)
-        raise PatternError(f"Postgres не принимает шаблон: {detail}") from None
+        raise PatternError(f"Неверное регулярное выражение (Postgres): {detail}") from None
+    if matches_empty:
+        raise PatternError("Шаблон подходит под пустую строку, то есть под любое имя")
 
     duplicate = select(WatchNamePattern.id).where(WatchNamePattern.pattern == pattern)
     if exclude_id is not None:

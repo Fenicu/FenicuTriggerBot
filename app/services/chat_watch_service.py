@@ -11,13 +11,27 @@
 import asyncio
 import html
 import logging
-import re
 import time
-from functools import lru_cache
 
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputRichMessage
-from sqlalchemy import ColumnElement, Integer, Select, and_, cast, exists, func, or_, select, update
+from faststream.exceptions import NackMessage
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.instance import bot
@@ -46,7 +60,8 @@ WATCH_CATEGORY = "Watch"
 
 _AI_ERROR_REASON = "AI Error"
 # Причина бана из карточки модерации: "Banned via moderation trigger <id> by <user>"
-_CARD_BAN_TRIGGER_RE = r"moderation trigger ([0-9]+)"
+# Свободный текст причины не должен ронять запрос: число длиннее int не разбираем.
+_CARD_BAN_TRIGGER_RE = r"moderation trigger ([0-9]{1,9})"
 # Служебные личности Telegram, общие для всех чатов: анонимный админ, сообщения от имени канала, уведомления
 TELEGRAM_SERVICE_USER_IDS = (1087968824, 136817688, 777000)
 
@@ -63,6 +78,9 @@ DEFAULT_NAME_PATTERNS = (
 # Бот, API и воркер — разные процессы: правка из админки сбрасывает кэш только у API,
 # остальные подхватывают её по истечении TTL
 NAME_PATTERNS_CACHE_TTL = 30.0
+# Потолок на один regex-запрос к Postgres: катастрофический шаблон не должен
+# занимать соединение и вебхук дольше нескольких секунд.
+PATTERN_QUERY_TIMEOUT_MS = 3000
 # "loaded_at" -> время загрузки, "patterns" -> включённые шаблоны
 _patterns_cache: dict[str, object] = {}
 
@@ -84,30 +102,8 @@ async def get_name_patterns(session: AsyncSession) -> tuple[str, ...]:
     return patterns
 
 
-@lru_cache(maxsize=64)
-def _compiled(pattern: str) -> re.Pattern:
-    return re.compile(pattern, re.IGNORECASE)
-
-
 def name_text(first_name: str | None, last_name: str | None, username: str | None) -> str:
     return " ".join(part for part in (first_name, last_name, username) if part)
-
-
-def matching_pattern(
-    first_name: str | None, last_name: str | None, username: str | None, patterns: tuple[str, ...] | list[str]
-) -> str | None:
-    """Первый шаблон, совпавший с "имя фамилия username", или None."""
-    text = name_text(first_name, last_name, username)
-    if not text:
-        return None
-    return next((p for p in patterns if _compiled(p).search(text)), None)
-
-
-def is_suspicious_name(
-    first_name: str | None, last_name: str | None, username: str | None, patterns: tuple[str, ...] | list[str]
-) -> bool:
-    """Совпадает ли "имя фамилия username" с одним из шаблонов."""
-    return matching_pattern(first_name, last_name, username, patterns) is not None
 
 
 def user_name_sql() -> ColumnElement[str]:
@@ -115,11 +111,19 @@ def user_name_sql() -> ColumnElement[str]:
 
 
 def suspicious_name_clause(patterns: tuple[str, ...] | list[str]) -> ColumnElement[bool]:
-    """То же условие, что is_suspicious_name, но в SQL (Postgres ~*)."""
+    """Условие «имя совпало с шаблоном» — единственный движок проверки, Postgres ~*."""
     if not patterns:
         return User.id.is_(None)
-    text = user_name_sql()
-    return or_(*(text.op("~*")(p) for p in patterns))
+    name = user_name_sql()
+    return or_(*(name.op("~*")(p) for p in patterns))
+
+
+def matched_pattern_column(patterns: tuple[str, ...] | list[str]) -> ColumnElement[str | None]:
+    """Первый совпавший шаблон (в порядке списка) для строки имени пользователя."""
+    if not patterns:
+        return literal(None)
+    name = user_name_sql()
+    return case(*[(name.op("~*")(p), literal(p)) for p in patterns], else_=None)
 
 
 def author_display_name(first_name: str | None, last_name: str | None, username: str | None, user_id: int) -> str:
@@ -177,6 +181,8 @@ def _offending_trigger_clause() -> ColumnElement[bool]:
             and_(
                 Trigger.moderation_status == ModerationStatus.FLAGGED,
                 func.coalesce(Trigger.moderation_reason, "") != _AI_ERROR_REASON,
+                # Watch-флаг — правильный Safe-вердикт «наблюдаемого» чата, а не нарушение автора
+                func.coalesce(Trigger.moderation_category, "") != WATCH_CATEGORY,
             ),
             Trigger.id == referenced_id,
             banned_from_card,
@@ -203,6 +209,32 @@ async def find_offense(session: AsyncSession, user_id: int) -> tuple[int, str | 
     return row[1], row[2]
 
 
+async def patterns_for_users(
+    session: AsyncSession, user_ids: list[int], patterns: tuple[str, ...] | list[str]
+) -> dict[int, str | None]:
+    """Какой шаблон совпал у каждого пользователя — тем же SQL-условием, что и списки."""
+    if not patterns or not user_ids:
+        return {}
+    stmt = select(User.id, matched_pattern_column(patterns)).where(User.id.in_(user_ids))
+    return {user_id: pattern for user_id, pattern in (await session.execute(stmt)).all()}
+
+
+async def _matched_pattern_for_user(
+    session: AsyncSession, user_id: int, patterns: tuple[str, ...] | list[str]
+) -> str | None:
+    """Шаблон, совпавший с именем пользователя, через Postgres (с таймаутом запроса)."""
+    if not patterns:
+        return None
+    # SAVEPOINT: QueryCanceled/ошибка Postgres не отменяет транзакцию вызывающего
+    try:
+        async with session.begin_nested():
+            await session.execute(text(f"SET LOCAL statement_timeout = {PATTERN_QUERY_TIMEOUT_MS}"))
+            return await session.scalar(select(matched_pattern_column(patterns)).where(User.id == user_id))
+    except DBAPIError:
+        logger.warning("Name pattern check timed out or failed for user %s", user_id, exc_info=True)
+        return None
+
+
 async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None:
     """Причина поставить чат на наблюдение из-за автора триггера, или None."""
     if user_id in TELEGRAM_SERVICE_USER_IDS:
@@ -210,7 +242,7 @@ async def author_watch_reason(session: AsyncSession, user_id: int) -> str | None
 
     user = await session.get(User, user_id)
     patterns = await get_name_patterns(session)
-    if user is not None and is_suspicious_name(user.first_name, user.last_name, user.username, patterns):
+    if user is not None and await _matched_pattern_for_user(session, user_id, patterns) is not None:
         return name_reason(user)
 
     offense = await find_offense(session, user_id)
@@ -323,6 +355,12 @@ async def ensure_watch_for_author(session: AsyncSession, chat_id: int, user_id: 
         return False
     await watch_chat(session, chat_id, reason)
     return await get_watch_reason(session, chat_id) is not None
+
+
+async def ensure_watch_for_author_isolated(chat_id: int, user_id: int | None) -> bool:
+    """Проверка автора в своей сессии: не коммитит и не откатывает сессию вызывающего."""
+    async with _session_factory() as session:
+        return await ensure_watch_for_author(session, chat_id, user_id)
 
 
 async def watch_chats_of_offenders(session: AsyncSession, banned_chat_id: int) -> list[int]:

@@ -22,9 +22,9 @@ from app.services.chat_watch_service import (
     TELEGRAM_SERVICE_USER_IDS,
     find_offense,
     get_name_patterns,
-    matching_pattern,
     offense_reason,
     offenses_stmt,
+    patterns_for_users,
     suspicious_name_clause,
     watch_chat,
 )
@@ -358,6 +358,7 @@ async def get_suspicious_users(session: AsyncSession, page: int, limit: int) -> 
         )
         chats = {row[0]: row for row in (await session.execute(chat_stmt)).all()}
 
+    user_patterns = await patterns_for_users(session, user_ids, patterns)
     items = []
     for user in users:
         refs = []
@@ -383,7 +384,7 @@ async def get_suspicious_users(session: AsyncSession, page: int, limit: int) -> 
                 first_name=user.first_name,
                 last_name=user.last_name,
                 username=user.username,
-                pattern=matching_pattern(user.first_name, user.last_name, user.username, patterns),
+                pattern=user_patterns.get(user.id),
                 chats=refs[:USER_CHATS_LIMIT],
                 chats_total=len(refs),
             )
