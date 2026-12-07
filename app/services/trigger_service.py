@@ -127,9 +127,7 @@ def build_moderation_task(trigger: Trigger, *, user_id: int | None, silent: bool
     # в названии трека уходила бы в bypass Safe).
     audio = content.get("audio")
     if isinstance(audio, dict):
-        audio_parts = [
-            str(audio[key]).strip() for key in ("title", "performer", "file_name") if audio.get(key)
-        ]
+        audio_parts = [str(audio[key]).strip() for key in ("title", "performer", "file_name") if audio.get(key)]
         if audio_parts:
             audio_str = "Audio: " + " | ".join(dict.fromkeys(audio_parts))
             text_content = f"{text_content}\n{audio_str}" if text_content else audio_str
