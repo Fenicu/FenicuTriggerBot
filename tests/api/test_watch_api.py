@@ -337,6 +337,34 @@ async def test_preview_counts_users_samples_and_new_chats(api_client: AsyncClien
     assert body["new_chats"] == 1
 
 
+async def test_preview_rejects_too_broad_draft(api_client: AsyncClient, db_session: AsyncSession, staff, monkeypatch):
+    monkeypatch.setattr(settings, "WATCH_PREVIEW_MAX_USERS", 2)
+    for n in range(3):
+        await create_user(db_session, first_name=f"Ищу курьера {n}")
+    await db_session.commit()
+
+    resp = await api_client.post(
+        "/api/v1/watch/patterns/preview", json={"pattern": "ищу"}, headers=_headers(staff["moderator"])
+    )
+
+    assert resp.status_code == 400
+    assert "слишком широкий" in resp.json()["detail"]
+
+
+async def test_preview_rejects_too_broad_dry_run(api_client: AsyncClient, db_session: AsyncSession, staff, monkeypatch):
+    monkeypatch.setattr(settings, "WATCH_PREVIEW_MAX_USERS", 2)
+    for n in range(3):
+        await create_user(db_session, first_name=f"Ищу курьера {n}")
+    await db_session.commit()
+
+    resp = await api_client.post(
+        "/api/v1/watch/backfill/dry-run", json={"pattern": "ищу"}, headers=_headers(staff["moderator"])
+    )
+
+    assert resp.status_code == 400
+    assert "слишком широкий" in resp.json()["detail"]
+
+
 async def test_preview_rejects_invalid_pattern(api_client: AsyncClient, staff):
     resp = await api_client.post(
         "/api/v1/watch/patterns/preview", json={"pattern": "a*"}, headers=_headers(staff["moderator"])
@@ -357,6 +385,20 @@ async def backfill_world(db_session: AsyncSession):
     await create_trigger(db_session, by_draft.id, driver.id)
     await db_session.commit()
     return {"by_name": by_name.id, "by_draft": by_draft.id}
+
+
+async def test_dry_run_caps_item_list_but_reports_total(
+    api_client: AsyncClient, db_session: AsyncSession, staff, backfill_world, monkeypatch
+):
+    monkeypatch.setattr(watch_admin_service, "DRY_RUN_MAX_ITEMS", 1)
+
+    resp = await api_client.post(
+        "/api/v1/watch/backfill/dry-run", json={"pattern": "водител"}, headers=_headers(staff["moderator"])
+    )
+
+    body = resp.json()
+    assert len(body["items"]) == 1
+    assert body["total"] == 2
 
 
 async def test_dry_run_with_draft_pattern(api_client: AsyncClient, db_session: AsyncSession, staff, backfill_world):

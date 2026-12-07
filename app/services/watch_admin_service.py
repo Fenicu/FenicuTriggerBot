@@ -11,6 +11,7 @@ from typing import Literal
 from sqlalchemy import ColumnElement, Select, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import settings
 from app.core.database import engine
 from app.core.valkey import valkey
 from app.db.models.chat import BannedChat, Chat, ChatWatchStatus
@@ -19,7 +20,7 @@ from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
 from app.db.models.user_chat import UserChat
 from app.services.chat_watch_backfill import DEFAULT_DELAY_SECONDS, Candidate, apply_candidates, collect_candidates
-from app.services.watch_rules_service import pattern_user_counts
+from app.services.watch_rules_service import PatternError, pattern_user_counts
 from app.services.chat_watch_service import (
     TELEGRAM_SERVICE_USER_IDS,
     find_offense,
@@ -51,6 +52,9 @@ WATCH_PATTERN_COUNTS_CACHE_KEY = "watch:pattern_counts"
 WATCH_CACHE_TTL_SECONDS = 60
 PREVIEW_SAMPLES = 10
 USER_CHATS_LIMIT = 20
+DRY_RUN_MAX_ITEMS = 200
+# Ниже этого числа пользователей доля от базы не показательна — работает только абсолютный лимит
+BROAD_PATTERN_MIN_TOTAL = 100
 
 # Ссылки на фоновые задачи, чтобы их не собрал GC до завершения
 background_tasks: set[asyncio.Task] = set()
@@ -462,6 +466,24 @@ class PatternPreview:
     matched_users: int
     samples: list[User]
     new_chats: int
+
+
+async def ensure_pattern_not_too_broad(session: AsyncSession, pattern: str) -> None:
+    """Не дать черновику вида «.» перебрать всю базу в предпросмотре или прогоне."""
+    clause = suspicious_name_clause([pattern])
+    candidate_users = User.id.not_in(TELEGRAM_SERVICE_USER_IDS)
+    matched = await session.scalar(select(func.count(User.id)).where(candidate_users, clause)) or 0
+    total = await session.scalar(select(func.count(User.id)).where(candidate_users)) or 0
+    if not matched:
+        return
+    share_limit = int(total * settings.WATCH_PREVIEW_MAX_SHARE) if total >= BROAD_PATTERN_MIN_TOTAL else 0
+    limit = min(settings.WATCH_PREVIEW_MAX_USERS, max(share_limit, BROAD_PATTERN_MIN_TOTAL))
+    if matched > limit:
+        percent = round(matched * 100 / total) if total else 100
+        raise PatternError(
+            f"Шаблон слишком широкий: подходит под {matched} пользователей ({percent}%). "
+            f"Уточните его — допустимо не более {limit}."
+        )
 
 
 async def preview_pattern(session: AsyncSession, pattern: str) -> PatternPreview:

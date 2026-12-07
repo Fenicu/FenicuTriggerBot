@@ -185,6 +185,7 @@ async def preview_pattern(
     """Что даст шаблон: сколько людей совпадёт и сколько чатов встанет под наблюдение."""
     try:
         pattern = await validate_pattern(session, request.pattern, exclude_id=request.exclude_id)
+        await watch_admin_service.ensure_pattern_not_too_broad(session, pattern)
     except PatternError as e:
         raise _bad_pattern(e) from None
     preview = await watch_admin_service.preview_pattern(session, pattern)
@@ -210,10 +211,12 @@ async def backfill_dry_run(request: DryRunRequest, session: SessionDep, admin: A
     if request.pattern and request.pattern.strip():
         try:
             draft = await validate_pattern(session, request.pattern)
+            await watch_admin_service.ensure_pattern_not_too_broad(session, draft)
         except PatternError as e:
             raise _bad_pattern(e) from None
     candidates = await watch_admin_service.dry_run(session, draft)
-    return DryRunResponse(items=[DryRunItem.model_validate(c) for c in candidates], total=len(candidates))
+    shown = candidates[: watch_admin_service.DRY_RUN_MAX_ITEMS]
+    return DryRunResponse(items=[DryRunItem.model_validate(c) for c in shown], total=len(candidates))
 
 
 @router.post("/backfill/run", response_model=BackfillProgressResponse, status_code=status.HTTP_202_ACCEPTED)

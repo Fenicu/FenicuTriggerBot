@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Captcha
     CAPTCHA_FALLBACK_DELAY: int = 45
 
+    # Watch patterns: предпросмотр и пробный прогон не должны перебирать всю базу
+    WATCH_PREVIEW_MAX_SHARE: float = Field(default=0.05, gt=0, le=1)
+    WATCH_PREVIEW_MAX_USERS: int = Field(default=2000, ge=1)
+
     # Chat trust automation
     TRUST_AUTO_ENABLED: bool = True
     TRUST_AUTO_STREAK_THRESHOLD: int = 20
