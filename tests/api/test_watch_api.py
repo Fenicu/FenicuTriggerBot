@@ -28,7 +28,7 @@ def _headers(user_id: int) -> dict[str, str]:
 def card(monkeypatch):
     monkeypatch.setattr(chat_trust_service, "bot", AsyncMock())
     mock = AsyncMock()
-    monkeypatch.setattr(chat_watch_service, "send_chat_watch_card", mock)
+    monkeypatch.setattr(chat_watch_service, "publish_chat_watch_card", mock)
     return mock
 
 

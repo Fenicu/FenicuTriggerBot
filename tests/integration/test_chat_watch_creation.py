@@ -15,7 +15,7 @@ from tests.factories import create_banned_chat, create_chat, create_trigger, cre
 def externals(monkeypatch):
     monkeypatch.setattr(chat_trust_service, "bot", AsyncMock())
     card = AsyncMock()
-    monkeypatch.setattr(chat_watch_service, "send_chat_watch_card", card)
+    monkeypatch.setattr(chat_watch_service, "publish_chat_watch_card", card)
     broker = MagicMock()
     broker.publish = AsyncMock()
     valkey = MagicMock()

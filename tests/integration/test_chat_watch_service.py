@@ -21,7 +21,7 @@ def mock_bots(monkeypatch):
     trust_bot = AsyncMock()
     monkeypatch.setattr(chat_trust_service, "bot", trust_bot)
     card = AsyncMock()
-    monkeypatch.setattr(chat_watch_service, "send_chat_watch_card", card)
+    monkeypatch.setattr(chat_watch_service, "publish_chat_watch_card", card)
     return card
 
 

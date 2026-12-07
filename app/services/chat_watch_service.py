@@ -35,6 +35,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.instance import bot
+from app.core.broker import broker
 from app.core.config import settings
 from app.core.database import engine
 from app.core.i18n import ROOT_LOCALE, translator_hub
@@ -45,7 +46,7 @@ from app.db.models.settings_audit import SettingsAuditLog
 from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
 from app.db.models.watch_pattern import WatchNamePattern
-from app.schemas.moderation import ModerationCardUpdate
+from app.schemas.moderation import ChatWatchCardTask, ModerationCardUpdate
 from app.services.chat_trust_service import revoke_auto_trust
 from app.services.deeplink_service import build_chat_deeplink
 from app.services.moderation_card_service import publish_card_update, record_card
@@ -57,6 +58,8 @@ _session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 # Категория триггера, отправленного модераторам только из-за наблюдения за чатом
 WATCH_CATEGORY = "Watch"
+# Очередь карточек наблюдения: их шлёт подписчик бота, а не путь запроса/кнопки
+WATCH_CARDS_QUEUE = "q.moderation.watch_cards"
 
 _AI_ERROR_REASON = "AI Error"
 # Причина бана из карточки модерации: "Banned via moderation trigger <id> by <user>"
@@ -303,7 +306,7 @@ async def watch_chat(session: AsyncSession, chat_id: int, reason: str, *, actor_
         await revoke_auto_trust(session, chat_id, reason="чат поставлен на наблюдение")
     except Exception as e:
         logger.warning("Failed to revoke auto trust for watched chat %s: %s", chat_id, e)
-    await send_chat_watch_card(chat_id)
+    await publish_chat_watch_card(chat_id)
     return True
 
 
@@ -431,10 +434,22 @@ async def build_chat_watch_card(session: AsyncSession, chat_id: int) -> tuple[st
     return text, InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
+async def publish_chat_watch_card(chat_id: int) -> None:
+    """Поставить карточку чата под наблюдением в durable-очередь.
+
+    Отправляет её подписчик бота: путь запроса и кнопка не ждут Telegram.
+    """
+    try:
+        await broker.publish(ChatWatchCardTask(chat_id=chat_id), WATCH_CARDS_QUEUE, persist=True)
+    except Exception:
+        logger.exception("Failed to publish chat watch card task for chat %s", chat_id)
+
+
 async def send_chat_watch_card(chat_id: int) -> None:
     """Опубликовать карточку чата под наблюдением в канале модерации.
 
-    Сбой отправки не должен откатывать само наблюдение — исключения гасятся.
+    Вызывается подписчиком очереди. Повторный flood wait возвращает задачу в
+    очередь; прочие сбои только логируются и не откатывают наблюдение.
     """
     try:
         async with _session_factory() as session:
@@ -449,9 +464,14 @@ async def send_chat_watch_card(chat_id: int) -> None:
             )
         except TelegramRetryAfter as exc:
             await asyncio.sleep(exc.retry_after)
-            sent = await bot.send_rich_message(
-                chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
-            )
+            try:
+                sent = await bot.send_rich_message(
+                    chat_id=settings.MODERATION_CHANNEL_ID, rich_message=rich_message, reply_markup=keyboard
+                )
+            except TelegramRetryAfter as retry_exc:
+                raise NackMessage(requeue=True) from retry_exc
+    except NackMessage:
+        raise
     except Exception as e:
         logger.warning("Failed to send chat watch card for chat %s: %s", chat_id, e)
         return

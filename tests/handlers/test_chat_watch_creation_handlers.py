@@ -15,7 +15,7 @@ from tests.factories import create_chat, create_user
 @pytest.fixture(autouse=True)
 def externals(monkeypatch):
     monkeypatch.setattr(chat_trust_service, "bot", AsyncMock())
-    monkeypatch.setattr(chat_watch_service, "send_chat_watch_card", AsyncMock())
+    monkeypatch.setattr(chat_watch_service, "publish_chat_watch_card", AsyncMock())
     broker = MagicMock()
     broker.publish = AsyncMock()
     valkey = MagicMock()

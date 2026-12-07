@@ -36,9 +36,15 @@ from app.db.models.chat import BannedChat, Chat
 from app.db.models.moderation_card import ModerationCard, ModerationCardKind
 from app.db.models.moderation_history import ModerationStep
 from app.db.models.trigger import ModerationStatus, Trigger
-from app.schemas.moderation import ModerationAlert, ModerationCardUpdate
+from app.schemas.moderation import ChatWatchCardTask, ModerationAlert, ModerationCardUpdate
 from app.services.chat_trust_service import register_false_positive
-from app.services.chat_watch_service import WATCH_CATEGORY, clear_watch, watch_chats_of_offenders
+from app.services.chat_watch_service import (
+    WATCH_CARDS_QUEUE,
+    WATCH_CATEGORY,
+    clear_watch,
+    send_chat_watch_card,
+    watch_chats_of_offenders,
+)
 from app.services.deeplink_service import build_chat_deeplink
 from app.services.moderation_card_service import (
     CARD_UPDATES_QUEUE,
@@ -420,6 +426,12 @@ async def _edit_card_with_retry(card: ModerationCard, status_html: str) -> bool:
         return await _edit_card(card, status_html)
 
 
+@broker.subscriber(RabbitQueue(WATCH_CARDS_QUEUE, durable=True))
+async def handle_chat_watch_card(task: ChatWatchCardTask) -> None:
+    """Отправить карточку чата под наблюдением, поставленную из любого процесса."""
+    await send_chat_watch_card(task.chat_id)
+
+
 @broker.subscriber(RabbitQueue(CARD_UPDATES_QUEUE, durable=True))
 async def handle_card_update(card_update: ModerationCardUpdate) -> None:
     """Закрыть открытые карточки решения, принятого вне их кнопок."""
@@ -612,13 +624,14 @@ async def ban_chat(callback: CallbackQuery, session: AsyncSession) -> None:
 
     await session.commit()
 
-    await _after_chat_banned(session, chat_id)
-
+    # Сначала отвечаем и закрываем нажатую карточку — распространение наблюдения
+    # больше не шлёт карточки inline, но может занять время запросами к БД.
     await callback.answer("Chat banned")
     status_html = f"☢️ Chat BANNED by <b>{html.escape(user_name)}</b>"
     await _settle_pressed_card(
         callback, status_html, ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor=user_name)
     )
+    await _after_chat_banned(session, chat_id)
     await update_moderation_message(callback.message, status_html, trigger.content if trigger else None)
 
 
@@ -669,13 +682,12 @@ async def watch_ban_chat(callback: CallbackQuery, session: AsyncSession) -> None
         await callback.answer(i18n.chat.watch.already.handled(), show_alert=True)
         return
 
-    await _after_chat_banned(session, chat_id)
-
     await callback.answer(i18n.chat.watch.ban.done())
     status_html = i18n.chat.watch.banned(user=html.escape(user_name))
     await _settle_pressed_card(
         callback, status_html, ModerationCardUpdate(action="chat_banned", chat_id=chat_id, actor=user_name)
     )
+    await _after_chat_banned(session, chat_id)
     await update_moderation_message(callback.message, status_html)
 
 

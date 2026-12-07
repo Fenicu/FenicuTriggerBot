@@ -31,6 +31,12 @@ class ModerationLLMResult(BaseModel):
         return v
 
 
+class ChatWatchCardTask(BaseModel):
+    """Задача отправить в канал модерации карточку чата, поставленного под наблюдение."""
+
+    chat_id: int
+
+
 class ModerationAlert(BaseModel):
     trigger_id: int
     chat_id: int

@@ -68,7 +68,7 @@ async def test_create_trigger_normalizes_key_to_nfkc():
 
     with (
         patch("app.services.trigger_service.add_history_step", new=AsyncMock()),
-        patch("app.services.trigger_service.ensure_watch_for_author", new=AsyncMock(return_value=False)),
+        patch("app.services.trigger_service.ensure_watch_for_author_isolated", new=AsyncMock(return_value=False)),
         patch("app.services.trigger_service.valkey") as vk,
     ):
         vk.delete = AsyncMock()
@@ -102,7 +102,7 @@ async def test_create_trigger_normalizes_regex_pattern_to_nfkc():
 
     with (
         patch("app.services.trigger_service.add_history_step", new=AsyncMock()),
-        patch("app.services.trigger_service.ensure_watch_for_author", new=AsyncMock(return_value=False)),
+        patch("app.services.trigger_service.ensure_watch_for_author_isolated", new=AsyncMock(return_value=False)),
         patch("app.services.trigger_service.valkey") as vk,
     ):
         vk.delete = AsyncMock()
@@ -188,7 +188,7 @@ async def test_create_trigger_maps_race_conflict_to_duplicate_error():
 
     with (
         patch("app.services.trigger_service.add_history_step", new=AsyncMock()),
-        patch("app.services.trigger_service.ensure_watch_for_author", new=AsyncMock(return_value=False)),
+        patch("app.services.trigger_service.ensure_watch_for_author_isolated", new=AsyncMock(return_value=False)),
         patch("app.services.trigger_service.valkey") as vk,
     ):
         vk.delete = AsyncMock()
