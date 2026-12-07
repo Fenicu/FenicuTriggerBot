@@ -4,7 +4,7 @@ import { Ban, Eye, EyeOff, ExternalLink, ShieldAlert } from 'lucide-react';
 import { chatsApi, watchApi } from '../../api/client';
 import { confirm, prompt, toast } from '../../store/store';
 import type { WatchQueueFilter, WatchQueueItem, WatchSummary } from '../../types';
-import { clearedLabel, sinceLabel } from '../../lib/watch';
+import { clearedLabel, mergeQueuePage, queueHasMore, sinceLabel } from '../../lib/watch';
 import ChatAvatar from '../ChatAvatar';
 import Skeleton from '../Skeleton';
 import Badge from '../ui/Badge';
@@ -35,7 +35,7 @@ const QueueCard: React.FC<QueueCardProps> = ({ item, onOpen, onBan, onUnwatch, o
   const title = item.title || (item.username ? `@${item.username}` : `Чат ${item.chat_id}`);
 
   return (
-    <div className="bg-surface border border-border rounded-[14px] p-3 flex flex-col">
+    <div className="min-w-0 bg-surface border border-border rounded-[14px] p-3 flex flex-col">
       <div className="flex items-center gap-3 mb-2.5">
         <ChatAvatar chatId={item.chat_id} photoId={item.photo_id} />
         <div className="min-w-0 flex-1">
@@ -95,7 +95,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
   const [filter, setFilter] = useState<WatchQueueFilter>('pending');
   const [items, setItems] = useState<WatchQueueItem[]>([]);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   // Быстрое переключение фильтров: ответ на устаревший запрос отбрасываем
   const requestIdRef = useRef(0);
@@ -106,8 +106,9 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
     try {
       const res = await watchApi.getQueue({ filter: current, page: nextPage, limit: PAGE_SIZE });
       if (requestId !== requestIdRef.current) return;
-      setItems((prev) => (nextPage === 1 ? res.items : [...prev, ...res.items]));
-      setTotal(res.pagination.total);
+      setItems((prev) => mergeQueuePage(prev, nextPage, res.items));
+      // Пустая страница — конец списка: кнопка не должна тянуть пустые страницы
+      setHasMore(queueHasMore((nextPage - 1) * PAGE_SIZE + res.items.length, res.pagination.total, res.items.length));
       setPage(nextPage);
     } catch {
       // Ошибку показал перехватчик
@@ -121,10 +122,12 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
     load(1, filter);
   }, [filter, load]);
 
-  const drop = (chatId: number) => {
-    setItems((prev) => prev.filter((i) => i.chat_id !== chatId));
-    setTotal((t) => Math.max(0, t - 1));
+  // После решения перечитываем фильтр с первой страницы: локальное удаление
+  // сдвигало page и «Показать ещё» пропускало чат, а новые наблюдения по бану
+  // (другие чаты нарушителя) иначе не появлялись вовсе.
+  const reload = async () => {
     onChanged();
+    await load(1, filter);
   };
 
   const ban = async (item: WatchQueueItem) => {
@@ -139,7 +142,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
     try {
       await chatsApi.ban(item.chat_id, { reason });
       toast.success('Чат забанен');
-      drop(item.chat_id);
+      await reload();
     } catch {
       // Ошибку показал перехватчик
     }
@@ -157,7 +160,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
     try {
       await chatsApi.unwatch(item.chat_id);
       toast.success('Наблюдение снято');
-      drop(item.chat_id);
+      await reload();
     } catch {
       // Ошибку показал перехватчик
     }
@@ -169,13 +172,14 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
       message: 'Новые триггеры чата будут уходить модераторам даже при чистом вердикте модели. Укажите причину.',
       placeholder: 'Причина…',
       defaultValue: item.watch_reason || '',
+      maxLength: 1000,
       confirmText: 'Поставить',
     });
     if (!reason) return;
     try {
       await chatsApi.watch(item.chat_id, reason);
       toast.success('Чат под наблюдением');
-      drop(item.chat_id);
+      await reload();
     } catch {
       // Ошибку показал перехватчик
     }
@@ -196,7 +200,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
       </div>
 
       {loading && items.length === 0 ? (
-        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="bg-surface border border-border rounded-[14px] p-3 space-y-3">
               <div className="flex items-center gap-3">
@@ -214,7 +218,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
       ) : items.length === 0 ? (
         <div className="bg-surface border border-border rounded-[14px] p-8 text-center text-hint">{EMPTY_TEXT[filter]}</div>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {items.map((item) => (
             <QueueCard
               key={item.chat_id}
@@ -228,7 +232,7 @@ const WatchQueue: React.FC<WatchQueueProps> = ({ summary, onChanged }) => {
         </div>
       )}
 
-      {items.length < total && (
+      {hasMore && (
         <button
           onClick={() => load(page + 1, filter)}
           disabled={loading}

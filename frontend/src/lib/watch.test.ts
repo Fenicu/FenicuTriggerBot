@@ -4,7 +4,9 @@ import {
   chatRefStatus,
   chatsWord,
   clearedLabel,
+  mergeQueuePage,
   moreLabel,
+  queueHasMore,
   shortDate,
   sinceLabel,
   usernameLabel,
@@ -26,6 +28,20 @@ describe('chatsWord', () => {
     [0, 'чатов'],
   ])('%i -> %s', (n, word) => {
     expect(chatsWord(n)).toBe(word);
+  });
+});
+
+describe('queue pagination', () => {
+  it('replaces items on the first page and appends later pages', () => {
+    expect(mergeQueuePage([1, 2], 1, [3, 4])).toEqual([3, 4]);
+    expect(mergeQueuePage([1, 2], 2, [3, 4])).toEqual([1, 2, 3, 4]);
+  });
+
+  it('hides "show more" when a page came back empty', () => {
+    // 40 загружено, total 50, но страница пустая — дальше тянуть нечего
+    expect(queueHasMore(40, 50, 0)).toBe(false);
+    expect(queueHasMore(40, 50, 10)).toBe(true);
+    expect(queueHasMore(50, 50, 10)).toBe(false);
   });
 });
 

@@ -69,3 +69,17 @@ export function moreLabel(total: number, shown: number): string | null {
   const rest = total - shown;
   return rest > 0 ? `и ещё ${rest}` : null;
 }
+
+/** Слить страницу очереди: первая страница заменяет список, следующие — добавляются. */
+export function mergeQueuePage<T>(previous: T[], page: number, items: T[]): T[] {
+  return page === 1 ? items : [...previous, ...items];
+}
+
+/**
+ * Показывать ли «Показать ещё». Пустая страница означает конец списка, даже
+ * если total успел вырасти; иначе кнопка бесконечно тянет пустые страницы.
+ */
+export function queueHasMore(loaded: number, total: number, lastPageItems: number): boolean {
+  return lastPageItems > 0 && loaded < total;
+}
+

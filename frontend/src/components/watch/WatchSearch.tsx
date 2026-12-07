@@ -63,7 +63,7 @@ const OffenderCard: React.FC<{ offender: WatchOffender; onWatched: (ids: number[
   };
 
   return (
-    <div className="bg-surface border border-border rounded-[14px] p-3 flex flex-col">
+    <div className="min-w-0 bg-surface border border-border rounded-[14px] p-3 flex flex-col">
       <UserHeader user={offender} subtitle={`${usernameLabel(offender.username)} · id ${offender.user_id}`} />
       <div className="text-[13px] text-hint mb-1">Забанены за его триггеры:</div>
       <div className="flex gap-1.5 flex-wrap mb-3">
@@ -102,7 +102,7 @@ const shortPattern = (pattern: string) =>
 const SuspiciousCard: React.FC<{ user: WatchSuspiciousUser }> = ({ user }) => {
   const more = moreLabel(user.chats_total, user.chats.length);
   return (
-    <div className="bg-surface border border-border rounded-[14px] p-3">
+    <div className="min-w-0 bg-surface border border-border rounded-[14px] p-3">
       <UserHeader
         user={user}
         subtitle={usernameLabel(user.username)}
@@ -164,7 +164,7 @@ const fetchOffenders = (page: number) => watchApi.getOffenders({ page, limit: PA
 const fetchSuspicious = (page: number) => watchApi.getSuspiciousUsers({ page, limit: PAGE_SIZE });
 
 const ListSkeleton: React.FC = () => (
-  <div className="grid gap-3 lg:grid-cols-2">
+  <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
     {Array.from({ length: 2 }).map((_, i) => (
       <div key={i} className="bg-surface border border-border rounded-[14px] p-3 space-y-3">
         <div className="flex items-center gap-3">
@@ -211,7 +211,7 @@ const OffendersList: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
   }
   return (
     <>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {items.map((o) => (
           <OffenderCard key={o.user_id} offender={o} onWatched={(ids) => markWatched(o.user_id, ids)} />
         ))}
@@ -237,7 +237,7 @@ const SuspiciousList: React.FC = () => {
           Совпадений с шаблонами нет
         </div>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2 lg:items-start">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start">
           {items.map((u) => (
             <SuspiciousCard key={u.user_id} user={u} />
           ))}

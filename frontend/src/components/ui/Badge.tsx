@@ -22,10 +22,10 @@ const variantStyles: Record<BadgeVariant, string> = {
 const Badge: React.FC<BadgeProps> = ({ variant, icon: Icon, children, className = '', title }) => (
   <span
     title={title}
-    className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full ${variantStyles[variant]} ${className}`}
+    className={`inline-flex max-w-full items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full ${variantStyles[variant]} ${className}`}
   >
-    {Icon && <Icon size={12} />}
-    {children}
+    {Icon && <Icon size={12} className="shrink-0" />}
+    <span className="min-w-0 truncate">{children}</span>
   </span>
 );
 
