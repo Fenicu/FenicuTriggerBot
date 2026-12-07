@@ -1,7 +1,6 @@
 """Данные страницы «Наблюдение» в админке: очередь, поиск, предпросмотр шаблонов, backfill."""
 
 import asyncio
-import json
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -20,7 +19,6 @@ from app.db.models.trigger import ModerationStatus, Trigger
 from app.db.models.user import User
 from app.db.models.user_chat import UserChat
 from app.services.chat_watch_backfill import DEFAULT_DELAY_SECONDS, Candidate, apply_candidates, collect_candidates
-from app.services.watch_rules_service import PatternError, pattern_user_counts
 from app.services.chat_watch_service import (
     TELEGRAM_SERVICE_USER_IDS,
     find_offense,
@@ -31,6 +29,13 @@ from app.services.chat_watch_service import (
     suspicious_name_clause,
     watch_chat,
 )
+from app.services.watch_cache import (
+    WATCH_PATTERN_COUNTS_CACHE_KEY,
+    WATCH_SUMMARY_CACHE_KEY,
+    cached_json,
+    store_json,
+)
+from app.services.watch_rules_service import PatternError, pattern_user_counts
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +51,6 @@ BACKFILL_TTL_SECONDS = 7200
 BACKFILL_LOCK_TTL_SECONDS = 60
 BACKFILL_DELAY_SECONDS = DEFAULT_DELAY_SECONDS
 
-# Страница наблюдения тяжёлая: счётчики и совпадения по 88k пользователей кэшируются
-WATCH_SUMMARY_CACHE_KEY = "watch:summary"
-WATCH_PATTERN_COUNTS_CACHE_KEY = "watch:pattern_counts"
-WATCH_CACHE_TTL_SECONDS = 60
 PREVIEW_SAMPLES = 10
 USER_CHATS_LIMIT = 20
 DRY_RUN_MAX_ITEMS = 200
@@ -123,52 +124,23 @@ def _queue_conditions(queue_filter: QueueFilter) -> list[ColumnElement[bool]]:
     return conditions
 
 
-async def invalidate_watch_cache() -> None:
-    """Сбросить кэш счётчиков страницы наблюдения (после правки шаблонов)."""
-    try:
-        await valkey.delete(WATCH_SUMMARY_CACHE_KEY, WATCH_PATTERN_COUNTS_CACHE_KEY)
-    except Exception:
-        logger.warning("Failed to invalidate watch cache", exc_info=True)
-
-
-async def _cached_json(key: str) -> dict | list | None:
-    try:
-        raw = await valkey.get(key)
-    except Exception:
-        logger.warning("Failed to read watch cache key %s", key, exc_info=True)
-        return None
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except (TypeError, ValueError):
-        return None
-
-
-async def _store_json(key: str, value: dict | list) -> None:
-    try:
-        await valkey.set(key, json.dumps(value, default=str), ex=WATCH_CACHE_TTL_SECONDS)
-    except Exception:
-        logger.warning("Failed to store watch cache key %s", key, exc_info=True)
-
-
 async def pattern_counts_cached(session: AsyncSession, patterns: list[str]) -> list[int]:
     """Число совпадений по шаблонам одним запросом с кэшем на минуту."""
     if not patterns:
         return []
-    cached = await _cached_json(WATCH_PATTERN_COUNTS_CACHE_KEY)
+    cached = await cached_json(WATCH_PATTERN_COUNTS_CACHE_KEY)
     if isinstance(cached, dict) and cached.get("patterns") == patterns:
         counts = cached.get("counts")
         if isinstance(counts, list) and len(counts) == len(patterns):
             return [int(c) for c in counts]
     counts = await pattern_user_counts(session, patterns)
-    await _store_json(WATCH_PATTERN_COUNTS_CACHE_KEY, {"patterns": patterns, "counts": counts})
+    await store_json(WATCH_PATTERN_COUNTS_CACHE_KEY, {"patterns": patterns, "counts": counts})
     return counts
 
 
 async def get_summary(session: AsyncSession) -> Summary:
     """Счётчики фильтров очереди и вкладок поиска (кэш на минуту)."""
-    cached = await _cached_json(WATCH_SUMMARY_CACHE_KEY)
+    cached = await cached_json(WATCH_SUMMARY_CACHE_KEY)
     if isinstance(cached, dict):
         try:
             return Summary(**cached)
@@ -198,7 +170,7 @@ async def get_summary(session: AsyncSession) -> Summary:
         offenders=offenders or 0,
         suspicious_users=suspicious or 0,
     )
-    await _store_json(WATCH_SUMMARY_CACHE_KEY, summary.__dict__)
+    await store_json(WATCH_SUMMARY_CACHE_KEY, summary.__dict__)
     return summary
 
 

@@ -219,7 +219,7 @@ async def patterns_for_users(
     if not patterns or not user_ids:
         return {}
     stmt = select(User.id, matched_pattern_column(patterns)).where(User.id.in_(user_ids))
-    return {user_id: pattern for user_id, pattern in (await session.execute(stmt)).all()}
+    return dict((await session.execute(stmt)).all())
 
 
 async def _matched_pattern_for_user(

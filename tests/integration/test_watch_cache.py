@@ -1,12 +1,12 @@
 """Кэш счётчиков страницы наблюдения: попадание и сброс при правке шаблонов."""
 
-from app.services import watch_admin_service, watch_rules_service
+from app.services import watch_admin_service, watch_cache, watch_rules_service
 
 from tests.factories import create_user
 
 
 async def test_summary_is_cached_and_invalidated(db_session, valkey_client, monkeypatch):
-    monkeypatch.setattr(watch_admin_service, "valkey", valkey_client)
+    monkeypatch.setattr(watch_cache, "valkey", valkey_client)
     await valkey_client.flushdb()
 
     assert (await watch_admin_service.get_summary(db_session)).suspicious_users == 0
@@ -17,12 +17,12 @@ async def test_summary_is_cached_and_invalidated(db_session, valkey_client, monk
     # Кэш отдаёт прежний счётчик, хотя в базе уже есть совпадение
     assert (await watch_admin_service.get_summary(db_session)).suspicious_users == 0
 
-    await watch_admin_service.invalidate_watch_cache()
+    await watch_cache.invalidate_watch_cache()
     assert (await watch_admin_service.get_summary(db_session)).suspicious_users == 1
 
 
 async def test_pattern_counts_are_cached_and_invalidated(db_session, valkey_client, monkeypatch):
-    monkeypatch.setattr(watch_admin_service, "valkey", valkey_client)
+    monkeypatch.setattr(watch_cache, "valkey", valkey_client)
     await valkey_client.flushdb()
 
     assert await watch_admin_service.pattern_counts_cached(db_session, ["кладмен"]) == [0]
@@ -31,12 +31,12 @@ async def test_pattern_counts_are_cached_and_invalidated(db_session, valkey_clie
     await db_session.commit()
     assert await watch_admin_service.pattern_counts_cached(db_session, ["кладмен"]) == [0]
 
-    await watch_admin_service.invalidate_watch_cache()
+    await watch_cache.invalidate_watch_cache()
     assert await watch_admin_service.pattern_counts_cached(db_session, ["кладмен"]) == [1]
 
 
 async def test_pattern_crud_invalidates_watch_cache(db_session, valkey_client, monkeypatch):
-    monkeypatch.setattr(watch_admin_service, "valkey", valkey_client)
+    monkeypatch.setattr(watch_cache, "valkey", valkey_client)
     await valkey_client.flushdb()
     await watch_admin_service.pattern_counts_cached(db_session, ["кладмен"])
     assert await valkey_client.exists(watch_admin_service.WATCH_PATTERN_COUNTS_CACHE_KEY) == 1

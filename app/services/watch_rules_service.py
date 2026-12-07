@@ -13,6 +13,7 @@ from app.services.chat_watch_service import (
     invalidate_name_patterns,
     user_name_sql,
 )
+from app.services.watch_cache import invalidate_watch_cache
 
 PATTERN_MAX_LENGTH = 200
 
@@ -75,9 +76,6 @@ async def create_pattern(
 async def _invalidate_caches() -> None:
     """Сбросить кэш шаблонов и счётчиков страницы наблюдения."""
     invalidate_name_patterns()
-    # Локальный импорт: watch_admin_service импортирует этот модуль для подсчёта совпадений
-    from app.services.watch_admin_service import invalidate_watch_cache
-
     await invalidate_watch_cache()
 
 

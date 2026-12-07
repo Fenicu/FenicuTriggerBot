@@ -30,6 +30,7 @@ def _mock_externals():
         patch("app.services.chat_watch_service.bot") as mock_watch_bot,
         patch("app.services.chat_trust_service.bot") as mock_trust_bot,
         patch("app.services.watch_admin_service.valkey") as mock_watch_admin_valkey,
+        patch("app.services.watch_cache.valkey") as mock_watch_cache_valkey,
     ):
         mock_watch_bot.send_rich_message = AsyncMock()
         mock_trust_bot.send_message = AsyncMock()
@@ -49,6 +50,8 @@ def _mock_externals():
         mock_watch_admin_valkey.hset = AsyncMock()
         mock_watch_admin_valkey.hincrby = AsyncMock()
         mock_watch_admin_valkey.exists = AsyncMock(return_value=0)
+        for name in ("get", "set", "delete"):
+            setattr(mock_watch_cache_valkey, name, AsyncMock(return_value=None))
         # gban_service имеет свою собственную привязку `from app.core.valkey import valkey`
         # (см. tests/integration/conftest.py) -- патчить только app.core.valkey.valkey
         # недостаточно, нужен отдельный патч, иначе поведение зависит от порядка импорта модулей.
