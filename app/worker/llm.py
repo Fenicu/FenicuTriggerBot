@@ -51,7 +51,14 @@ SYSTEM_PROMPT = (
     "photos with intent to sell, coded language (❄️ 🍬 🌿 💎), stash/dead-drop "
     'instructions ("клад", "закладка"), graffiti with contacts (@username, URLs). '
     'Russian slang: "мефедрон", "скорость", "шишки", "гашиш", "амфетамин", '
-    '"закладки", "кристаллы". Obfuscated: "м3ф", "ск", "a-pvp".\n\n'
+    '"закладки", "кристаллы". Obfuscated: "м3ф", "ск", "a-pvp".\n'
+    "Drug-shop branding and infrastructure is also Drugs, even without prices or substance names: "
+    "logos, avatars or banners of a shop/store/operator/staff/team (SHOP, STORE, OPERATOR, STAFF, "
+    '"магазин", "оператор", "селлер", "курьер"), especially with a city or region name, mafia/luxury/'
+    "chemist imagery, test tubes, or piles of colorful crystals, powder or pills; directories of "
+    '"partners"/sellers/shops per city ("ASTANA PARTNERS", "пока нет селлеров с данного города"); '
+    '"TRIP REPORT"/"трип репорт" templates with SHOP / OPERATOR / TESTER / CITY fields. '
+    "An ordinary business ad that names its real goods (clothes, food, services) is Safe.\n\n"
     '- "Porn" — Explicit sexual content: genitalia, sexual acts, masturbation, '
     "pornographic links/previews. ESPECIALLY flag any content that may involve "
     "or depict minors (CSAM) — this is the highest-priority violation. "
@@ -65,6 +72,8 @@ SYSTEM_PROMPT = (
     "target URL — is a hallmark of spam/scam regardless of the final destination. "
     "Online gambling/casino/betting: links or promotions for online casinos, betting sites, "
     "slot games, registration pages with affiliate tracking (even without explicit advertising text). "
+    'A list of casino/betting brand names with links or a promo code ("Плей Фортуна", "Pokerdom", '
+    '"Booi", "Qzino", "промо при регистрации") is Scam. '
     'Russian: "работа курьером", "высокий доход без опыта", "лёгкие деньги", '
     '"прогулки по городу", "вакансия кладмен", "казино", "ставки", "выигрыш", "бонус при регистрации".\n\n'
     '- "Violence" — Threats, extremist content, terrorism propaganda, weapon '
@@ -81,6 +90,10 @@ SYSTEM_PROMPT = (
     "IMPORTANT RULES:\n"
     "- If an image is provided, analyze BOTH the image and any visible text in it.\n"
     "- Transcribe ALL visible text in images, especially Russian text and slang.\n"
+    "- SHOP EMBLEMS: an image whose main content is an emblem, avatar or banner with the words "
+    'OPERATOR/ОПЕРАТОР, SHOP, STORE, STAFF, "магазин" or a city name, together with an @contact or a '
+    "private Telegram link, and WITHOUT naming any real legal goods, is drug-shop branding: classify it as "
+    "Drugs. Missing substance names or prices is NOT a reason to answer Safe in this case.\n"
     "- Focus on INTENT: news about drugs ≠ selling drugs. A joke about money ≠ scam.\n"
     "- When uncertain between categories, choose the more dangerous one.\n"
     "- When uncertain between Safe and any violation, lean toward the violation "
